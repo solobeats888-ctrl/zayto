@@ -1,0 +1,74 @@
+name: Compilar ZAYTO (Mac)
+
+# Compila solo cuando cambia el código del plugin, o cuando tocás "Run workflow" en Actions.
+on:
+  push:
+    branches: [main]
+    paths: ["Source/**", "CMakeLists.txt", "installer/**", ".github/workflows/**"]
+  workflow_dispatch:
+
+jobs:
+  mac:
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilar (Apple Silicon + Intel)
+        run: |
+          cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13
+          cmake --build build --config Release --target Zayto_VST3 Zayto_AU -- -quiet
+
+      - name: Firmar (ad-hoc)
+        run: |
+          A=build/Zayto_artefacts/Release
+          codesign --force --deep --sign - "$A/VST3/ZAYTO.vst3"
+          codesign --force --deep --sign - "$A/AU/ZAYTO.component"
+          lipo -info "$A/VST3/ZAYTO.vst3/Contents/MacOS/ZAYTO"
+
+      - name: Instalador .pkg
+        run: |
+          set -e
+          A=build/Zayto_artefacts/Release
+          mkdir -p out stage/vst3 stage/au
+          ditto "$A/VST3/ZAYTO.vst3" stage/vst3/ZAYTO.vst3
+          ditto "$A/AU/ZAYTO.component" stage/au/ZAYTO.component
+          chmod +x installer/mac/scripts-vst3/* installer/mac/scripts-au/*
+          for kind in vst3 au; do
+            if [ $kind = vst3 ]; then bundle=ZAYTO.vst3; else bundle=ZAYTO.component; fi
+            printf '%s' '<?xml version="1.0" encoding="UTF-8"?>' \
+              '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+              '<plist version="1.0"><array><dict>' \
+              '<key>BundleHasStrictIdentifier</key><true/>' \
+              '<key>BundleIsRelocatable</key><false/>' \
+              '<key>BundleIsVersionChecked</key><false/>' \
+              '<key>BundleOverwriteAction</key><string>upgrade</string>' \
+              "<key>RootRelativeBundlePath</key><string>$bundle</string>" \
+              '</dict></array></plist>' > comp-$kind.plist
+            plutil -lint comp-$kind.plist
+          done
+          pkgbuild --root stage/vst3 --component-plist comp-vst3.plist --identifier com.viszeversa.zayto.vst3 \
+            --version 0.2.0 --install-location /Library/Audio/Plug-Ins/VST3 --scripts installer/mac/scripts-vst3 ZAYTO-VST3.pkg
+          pkgbuild --root stage/au --component-plist comp-au.plist --identifier com.viszeversa.zayto.au \
+            --version 0.2.0 --install-location /Library/Audio/Plug-Ins/Components --scripts installer/mac/scripts-au ZAYTO-AU.pkg
+          productbuild --distribution installer/mac/distribution.xml --package-path . --resources installer/mac/resources \
+            "out/ZAYTO-Instalador-Mac.pkg"
+
+      - name: Probar el instalador
+        run: |
+          sudo installer -pkg "out/ZAYTO-Instalador-Mac.pkg" -target /
+          ls -la /Library/Audio/Plug-Ins/VST3/ZAYTO.vst3 /Library/Audio/Plug-Ins/Components/ZAYTO.component
+          echo "INSTALADOR OK"
+
+      - name: Validar Audio Unit (auval)
+        run: |
+          killall -9 AudioComponentRegistrar || true
+          sleep 3
+          auval -strict -v aumu Zyt1 Vszv
+
+      - name: Subir resultado
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZAYTO-Mac
+          path: out/
+          retention-days: 7

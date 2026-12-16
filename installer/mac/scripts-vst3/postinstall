@@ -1,0 +1,3 @@
+#!/bin/bash
+xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/VST3/ZAYTO.vst3" 2>/dev/null
+exit 0

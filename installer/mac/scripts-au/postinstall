@@ -1,0 +1,5 @@
+#!/bin/bash
+# Quita la cuarentena y hace que macOS vuelva a leer los Audio Units.
+xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/Components/ZAYTO.component" 2>/dev/null
+killall -9 AudioComponentRegistrar 2>/dev/null
+exit 0
