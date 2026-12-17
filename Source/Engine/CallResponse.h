@@ -59,10 +59,10 @@ public:
         progression = engine.pickProgression (p.chordMovement, r, p.harmonyLevel, p.progression);
     }
 
-private:
-    CompositionEngine engine;
-    long long nextSeed (int salt) { ++counter; return p.seed * 100003 + salt * 7919 + counter; }
     int respShift() const { return chordShift (chords (2)[1].root); }
+    CompositionEngine engine;
+private:
+    long long nextSeed (int salt) { ++counter; return p.seed * 100003 + salt * 7919 + counter; }
     std::vector<std::pair<std::string, int>> structure (int bars, PyRandom& rng) const;
     std::tuple<Motif, Motif, Motif> buildDev (PyRandom& rng) const;
     Composition realize (int bars, PyRandom& rng, PyRandom& rrng, int k, Motif& devOut, Motif& resOut) const;

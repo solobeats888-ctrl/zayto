@@ -3,10 +3,20 @@
 
 using juce::String;
 
+const char* const ZaytoProcessor::KNOBS[12] { "density", "hook", "register",          // MELODÍA
+                                              "bounce", "swing", "humanize",          // GROOVE
+                                              "extensions", "complexity", "chordMovement", // ARMONÍA
+                                              "ornament", "tension", "variation" };   // EXPRESIÓN
+
 namespace
 {
-const char* const COMPOSITION_PARAMS[] { "hook", "bounce", "density", "variation", "register", "tension",
-                                         "chordMovement", "key", "progression", "harmony", "mode", "crBars" };
+// qué hace cada parámetro al moverse
+const char* const RECOMPOSE[] { "density", "hook", "register", "bounce", "ornament", "tension", "variation",
+                                "extensions", "complexity", "chordMovement", "key", "progression", "structure", "bars",
+                                "responseStyle" };
+const char* const REPLAY[] { "humanize", "swing" };
+// estas no cambian la melodía: si veníamos de REGEN CHORDS, la melodía queda igual
+bool harmonyOnly (const String& id) { return id == "extensions" || id == "complexity" || id == "key"; }
 
 juce::var motifToVar (const zy::Motif& m)
 {
@@ -45,6 +55,19 @@ zy::Motif motifFromVar (const juce::var& v)
             m.notes.push_back ({ (int) x["s"], (int) x["d"], (int) x["g"], (double) x["v"], x["t"].toString().toStdString(), (int) x["a"] });
     return m;
 }
+
+String setToString (const std::set<std::string>& s)
+{
+    juce::StringArray a;
+    for (auto& x : s) a.add (x);
+    return a.joinIntoString (",");
+}
+std::set<std::string> setFromString (const String& s)
+{
+    std::set<std::string> r;
+    for (auto& x : juce::StringArray::fromTokens (s, ",", "")) if (x.isNotEmpty()) r.insert (x.toStdString());
+    return r;
+}
 }
 
 //==============================================================================
@@ -57,8 +80,15 @@ const juce::StringArray& ZaytoProcessor::keyNames()
 
 juce::StringArray ZaytoProcessor::progressionChoices()
 {
-    juce::StringArray s { String::fromUTF8 ("Automática") };
+    juce::StringArray s { String::fromUTF8 ("Automática (según el perfil)") };
     for (auto& [name, ch] : zy::progressions()) s.add (name);
+    return s;
+}
+
+juce::StringArray ZaytoProcessor::responseChoices()
+{
+    juce::StringArray s { String::fromUTF8 ("Automática (según el perfil)") };
+    for (auto& m : zy::responseModes()) s.add (String::fromUTF8 (zy::modeLabel (m).c_str()));
     return s;
 }
 
@@ -66,21 +96,28 @@ juce::AudioProcessorValueTreeState::ParameterLayout ZaytoProcessor::layout()
 {
     using namespace juce;
     AudioProcessorValueTreeState::ParameterLayout l;
-    auto knob = [&] (const char* id, const char* name, float def)
+    const auto& z = zy::profiles()[1].knobs;   // ZAYTOVEN = valores iniciales
+    auto knob = [&] (const char* id, const char* name)
     {
-        l.add (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, NormalisableRange<float> (0.0f, 100.0f, 1.0f), def));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, String::fromUTF8 (name),
+                                                      NormalisableRange<float> (0.0f, 100.0f, 1.0f), (float) z.at (id)));
     };
-    // valores por defecto = los del brief (ZaytovenParameters)
-    knob ("hook", "HOOK", 80); knob ("bounce", "BOUNCE", 65); knob ("density", "DENSITY", 45);
-    knob ("variation", "VARIATION", 25); knob ("register", "REGISTER", 55); knob ("tension", "TENSION", 30);
-    knob ("chordMovement", "CHORD MOVEMENT", 35); knob ("humanize", "HUMANIZE", 20);
+    knob ("density", "DENSIDAD"); knob ("hook", "REPETICIÓN"); knob ("register", "REGISTRO");
+    knob ("bounce", "SÍNCOPA"); knob ("swing", "SWING"); knob ("humanize", "HUMANIZE");
+    knob ("extensions", "EXTENSIONES"); knob ("complexity", "COMPLEJIDAD"); knob ("chordMovement", "MOVIMIENTO");
+    knob ("ornament", "ADORNOS"); knob ("tension", "TENSIÓN"); knob ("variation", "VARIACIÓN");
+    StringArray prof;
+    for (auto& p : zy::profiles()) prof.add (String::fromUTF8 (p.name.c_str()));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "profile", 1 }, "Perfil", prof, 1));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "key", 1 }, "Tonalidad", keyNames(), 9));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "progression", 1 }, String::fromUTF8 ("Progresión"), progressionChoices(), 0));
-    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "harmony", 1 }, String::fromUTF8 ("Armonía"), StringArray { "FOUNDATION", "GOSPEL" }, 1));
-    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "mode", 1 }, "Modo", StringArray { "HOOK (AAAB)", "CALL & RESPONSE" }, 0));
-    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "crBars", 1 }, String::fromUTF8 ("Compases de la frase"), StringArray { "2", "4", "8", "16" }, 2));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "structure", 1 }, "Estructura",
+                                                   StringArray { "CALL & RESPONSE", "HOOK AAAB" }, 0));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "bars", 1 }, "Compases", StringArray { "4", "8", "16" }, 0));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "responseStyle", 1 }, "Estilo de respuesta", responseChoices(), 0));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "sound", 1 }, "Sonido", StringArray { "Piano", "Campana", "Pluck" }, 0));
-    l.add (std::make_unique<AudioParameterBool> (ParameterID { "guide", 1 }, String::fromUTF8 ("Acordes guía"), true));
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { "chordsOn", 1 }, "Escuchar acordes", true));
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { "loop", 1 }, "Loop", true));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "volume", 1 }, "Volumen", NormalisableRange<float> (0.0f, 1.0f), 0.7f));
     return l;
 }
@@ -89,18 +126,21 @@ ZaytoProcessor::ZaytoProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "ZAYTO", layout())
 {
-    for (auto* id : COMPOSITION_PARAMS) apvts.addParameterListener (id, this);
-    apvts.addParameterListener ("humanize", this);
+    for (auto* id : RECOMPOSE) apvts.addParameterListener (id, this);
+    for (auto* id : REPLAY) apvts.addParameterListener (id, this);
+    apvts.addParameterListener ("profile", this);
     chordSynth.preset = (int) zy::Preset::Keys;
-    bassSynth.preset = (int) zy::Preset::Sub;
-    recipe.seed = 427;
-    run (true);
+    outEvents.reserve (8192);
+    // estado inicial: ya hay una composición lista para escuchar
+    composer.seeds = { 11, 427, 733, 1201, 1607, 2003 };
+    recompose();
 }
 
 ZaytoProcessor::~ZaytoProcessor()
 {
-    for (auto* id : COMPOSITION_PARAMS) apvts.removeParameterListener (id, this);
-    apvts.removeParameterListener ("humanize", this);
+    for (auto* id : RECOMPOSE) apvts.removeParameterListener (id, this);
+    for (auto* id : REPLAY) apvts.removeParameterListener (id, this);
+    apvts.removeParameterListener ("profile", this);
     cancelPendingUpdate();
 }
 
@@ -110,12 +150,12 @@ bool ZaytoProcessor::isBusesLayoutSupported (const BusesLayout& l) const
     return out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono();
 }
 
-void ZaytoProcessor::prepareToPlay (double sampleRate, int)
+void ZaytoProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     sr = sampleRate;
     leadSynth.prepare (sampleRate);
     chordSynth.prepare (sampleRate);
-    bassSynth.prepare (sampleRate);
+    outEvents.reserve ((size_t) juce::jmax (8192, samplesPerBlock));
 }
 
 float ZaytoProcessor::getParam (const juce::String& id) const
@@ -125,324 +165,224 @@ float ZaytoProcessor::getParam (const juce::String& id) const
 }
 
 //==============================================================================
-zy::Params ZaytoProcessor::currentParams() const
+void ZaytoProcessor::syncSettings()
 {
-    zy::Params p;
-    p.hook = getParam ("hook"); p.bounce = getParam ("bounce"); p.density = getParam ("density");
-    p.variation = getParam ("variation"); p.registerAmount = getParam ("register");
-    p.tension = getParam ("tension"); p.chordMovement = getParam ("chordMovement");
-    p.humanize = getParam ("humanize");
-    p.rootNote = (int) getParam ("key");
-    p.harmonyLevel = getParam ("harmony") > 0.5f ? "GOSPEL" : "FOUNDATION";
-    p.bpm = 145;
-    p.bars = 8;
+    auto& s = composer.s;
+    s.p.density = getParam ("density"); s.p.hook = getParam ("hook"); s.p.registerAmount = getParam ("register");
+    s.p.bounce = getParam ("bounce"); s.p.ornament = getParam ("ornament"); s.p.tension = getParam ("tension");
+    s.p.variation = getParam ("variation"); s.p.chordMovement = getParam ("chordMovement");
+    s.p.humanize = getParam ("humanize");
+    s.p.rootNote = (int) getParam ("key");
+    s.p.bpm = 145;
+    s.extensions = getParam ("extensions");
+    s.complexity = getParam ("complexity");
+    s.profile = (int) getParam ("profile");
+    s.structure = isAAAB() ? "AAAB" : "CR";
+    static const int bars[] { 4, 8, 16 };
+    s.bars = bars[juce::jlimit (0, 2, (int) getParam ("bars"))];
     const int prog = (int) getParam ("progression");
-    if (prog > 0) p.progression = zy::progressions()[(size_t) prog - 1].first;
-    else p.progression = recipe.forcedProgression;
-    p.seed = recipe.seed;
-    return p;
+    s.forcedProgression = prog > 0 ? zy::progressions()[(size_t) prog - 1].first : std::string();
+    const int rs = (int) getParam ("responseStyle");
+    composer.responseMode = rs > 0 ? zy::responseModes()[(size_t) rs - 1] : std::string();
 }
 
-void ZaytoProcessor::run (bool newIdea)
+void ZaytoProcessor::recompose()
 {
-    auto p = currentParams();
-    const zy::Motif* keep = recipe.useHook ? &recipe.hook : nullptr;
-    auto c = engine.generate (p, keep, recipe.avoid);
-    if (newIdea && ! recipe.useHook)
-    {
-        recentHooks.push_back (c.hook.id.substr (0, c.hook.id.find ('+')));
-        if (recentHooks.size() > 6) recentHooks.erase (recentHooks.begin());
-    }
-    view = View::Idea;
-    setCurrent (c);
-}
-
-void ZaytoProcessor::setCurrent (const zy::Composition& c)
-{
-    comp = c;
+    syncSettings();
+    current = composer.compose();
     ++ver;
-    pushPlayable();
+    rebuildPlayable();
 }
 
-int ZaytoProcessor::crBars() const
+void ZaytoProcessor::rebuildPlayable()
 {
-    static const int bars[] { 2, 4, 8, 16 };
-    return bars[juce::jlimit (0, 3, (int) getParam ("crBars"))];
+    playable = std::make_shared<zy::Playable> (zy::makePlayable (current, getParam ("humanize"), getParam ("swing")));
+    rebuildSchedule();
 }
 
-//==============================================================================
-// CALL & RESPONSE
-void ZaytoProcessor::crEnsure()
+void ZaytoProcessor::rebuildSchedule()
 {
-    if (cr == nullptr)
+    const auto& pl = *playable;
+    const int bars = pl.bars;
+    range = { 0, bars };
+    bool lead = true, chords = getParam ("chordsOn") > 0.5f;
+    if (listenWhat == "chords") { lead = false; chords = true; }
+    else if (listenWhat != "all")
     {
-        auto p = currentParams();
-        p.seed = 1 + rnd.nextInt (999998);
-        cr = std::make_shared<zy::CallResponseComposer> (p);
-        cr->setParams (p);
-        cr->newCall();
-        view = View::Call;
-        selected = -1;
+        // primera vez que aparece la sección; si dura varios compases seguidos, todos
+        const auto& sec = current.sections;
+        int a = -1;
+        for (int b = 0; b < (int) sec.size(); ++b) if (String (sec[(size_t) b]) == listenWhat) { a = b; break; }
+        if (a < 0) listenWhat = "all";
+        else
+        {
+            int b = a + 1;
+            while (b < (int) sec.size() && String (sec[(size_t) b]) == listenWhat) ++b;
+            range = { a, b };
+        }
     }
-}
-
-void ZaytoProcessor::crRender()
-{
-    crEnsure();
-    auto p = currentParams();
-    p.seed = cr->p.seed;
-    p.progression = (int) getParam ("progression") > 0 ? p.progression : std::string();
-    cr->setParams (p);
-    if (view == View::Phrase && cr->response) setCurrent (cr->develop (crBars()));
-    else if (view == View::Pair && selected >= 0 && selected < (int) cr->options.size()) setCurrent (cr->pair (cr->options[(size_t) selected].motif));
-    else { view = View::Call; setCurrent (cr->callOnly()); }
-}
-
-void ZaytoProcessor::crNewCall()
-{
-    if (crCallLocked()) return;
-    pushHistory();
-    auto p = currentParams();
-    p.seed = 1 + rnd.nextInt (999998);
-    p.progression = (int) getParam ("progression") > 0 ? p.progression : std::string();
-    cr = std::make_shared<zy::CallResponseComposer> (p);
-    cr->setParams (p);
-    cr->newCall();
-    selected = -1;
-    view = View::Call;
-    setCurrent (cr->callOnly());
-}
-
-void ZaytoProcessor::crToggleLockCall()
-{
-    crEnsure();
-    if (crCallLocked()) cr->locked.erase ("call"); else cr->locked.insert ("call");
-    ++ver;
-}
-
-void ZaytoProcessor::crPropose()
-{
-    crEnsure();
-    pushHistory();
-    cr->locked.erase ("response");
-    cr->proposeResponses (10);
-    selected = -1;
-    view = View::Call;
-    setCurrent (cr->callOnly());
-}
-
-void ZaytoProcessor::crSelect (int k)
-{
-    if (cr == nullptr || k < 0 || k >= (int) cr->options.size()) return;
-    cr->locked.erase ("response");
-    cr->chooseResponse (k, true);
-    selected = k;
-    view = View::Pair;
-    setCurrent (cr->pair (cr->options[(size_t) k].motif));
-    if (! previewOn.load()) { previewOn = true; restart = true; }   // elegir = escuchar
-}
-
-void ZaytoProcessor::crDevelop()
-{
-    crEnsure();
-    pushHistory();
-    view = View::Phrase;
-    setCurrent (cr->develop (crBars()));
-}
-
-void ZaytoProcessor::crOtherDevelopment()
-{
-    if (cr == nullptr) return;
-    pushHistory();
-    cr->regenerate ("development");
-    view = View::Phrase;
-    setCurrent (cr->develop (crBars()));
-}
-
-void ZaytoProcessor::crOtherEnding()
-{
-    if (cr == nullptr) return;
-    pushHistory();
-    cr->regenerate ("resolution");
-    view = View::Phrase;
-    setCurrent (cr->develop (crBars()));
-}
-
-void ZaytoProcessor::crToggleLock (const std::string& section)
-{
-    if (cr == nullptr) return;
-    if (cr->locked.count (section)) cr->locked.erase (section); else cr->locked.insert (section);
-    ++ver;
-}
-
-void ZaytoProcessor::crAuto()
-{
-    pushHistory();
-    if (cr == nullptr || ! crCallLocked())
-    {
-        auto p = currentParams();
-        p.seed = 1 + rnd.nextInt (999998);
-        p.progression = (int) getParam ("progression") > 0 ? p.progression : std::string();
-        auto keepLocks = cr ? cr->locked : std::set<std::string>();
-        cr = std::make_shared<zy::CallResponseComposer> (p);
-        cr->setParams (p);
-    }
-    auto c = cr->autoCompose (crBars());
-    selected = -1;
-    for (size_t i = 0; i < cr->options.size(); ++i)
-        if (cr->response && cr->options[i].motif.id == cr->response->id) selected = (int) i;
-    view = View::Phrase;
-    setCurrent (c);
-}
-
-juce::String ZaytoProcessor::statusText() const
-{
-    auto U = [] (const char* t) { return String::fromUTF8 (t); };
-    String chords = chordNames();
-    switch (view)
-    {
-        case View::Call:
-            return U ("Sonando: el CALL solo (2 compases)  ·  ") + chords
-                 + (crOptions().empty() ? U ("  ·  Paso 2: pedí 10 respuestas") : U ("  ·  Paso 2: tocá una respuesta para escucharla"));
-        case View::Pair:
-            return U ("Sonando: CALL + respuesta ") + String (selected + 1) + " (" + String::fromUTF8 (zy::modeLabel (cr->options[(size_t) selected].mode).c_str())
-                 + U (")  ·  ") + chords + U ("  ·  Paso 3: DESARROLLAR arma la frase");
-        case View::Phrase:
-            return U ("Sonando: frase de ") + String (comp.params.bars) + U (" compases (CALL, respuesta, desarrollo y final)  ·  ") + chords;
-        case View::Idea:
-        default:
-            return U ("Motivo ") + String (comp.hook.id.substr (2, 2)) + U (" de la biblioteca  ·  forma ") + String (comp.form)
-                 + U ("  ·  ") + (comp.treatment == "pedal" ? U ("melodía quieta sobre los acordes") : U ("el motivo sigue a los acordes"))
-                 + U ("  ·  ") + chords + U ("  ·  semilla ") + String ((juce::int64) comp.params.seed);
-    }
-}
-
-void ZaytoProcessor::pushPlayable()
-{
-    auto pl = std::make_shared<zy::Playable> (zy::makePlayable (comp, getParam ("humanize")));
-    std::atomic_store (&playable, std::shared_ptr<const zy::Playable> (pl));
-    restart = true;
+    std::vector<zy::NoteIn> in;
+    if (lead) for (auto& n : pl.lead) in.push_back ({ 0, n.pitch, n.start, n.len, n.vel });
+    if (chords) for (auto& n : pl.chords) in.push_back ({ 1, n.pitch, n.start, n.len, n.vel });
+    auto s = zy::buildSchedule (in, range.first * 4 * zy::PPQ, range.second * 4 * zy::PPQ);
+    std::atomic_store (&schedule, s);
+    restartFlag = true;
 }
 
 void ZaytoProcessor::pushHistory()
 {
-    history.push_back ({ recipe, apvts.copyState(), hookLocked, lockedHook,
-                         cr ? std::make_shared<zy::CallResponseComposer> (*cr) : nullptr, view, selected });
-    if (history.size() > 50) history.erase (history.begin());
+    history.push_back ({ composer, apvts.copyState() });
+    if (history.size() > 40) history.erase (history.begin());
 }
 
-void ZaytoProcessor::generateNew()
+void ZaytoProcessor::generate()
 {
     pushHistory();
-    recipe.seed = 1 + rnd.nextInt (999998);
-    recipe.avoid = recentHooks;
-    recipe.forcedProgression.clear();
-    recipe.useHook = hookLocked;
-    if (hookLocked) recipe.hook = lockedHook;
-    run (true);
+    syncSettings();
+    juce::int64 s = rnd.nextInt64() & 0x7fffffff;
+    zy::PyRandom r (s);
+    composer.generate (r);
+    recompose();
 }
 
-void ZaytoProcessor::keepHookToggle()
+void ZaytoProcessor::regenCall()
 {
-    if (hookLocked)
+    pushHistory();
+    syncSettings();
+    zy::PyRandom r (rnd.nextInt64() & 0x7fffffff);
+    composer.regenCall (r);
+    recompose();
+}
+
+void ZaytoProcessor::regenResponse()
+{
+    pushHistory();
+    syncSettings();
+    zy::PyRandom r (rnd.nextInt64() & 0x7fffffff);
+    composer.regenResponse (r);
+    recompose();
+}
+
+void ZaytoProcessor::regenChords()
+{
+    pushHistory();
+    syncSettings();
+    zy::PyRandom r (rnd.nextInt64() & 0x7fffffff);
+    // con una progresión elegida a mano, REGEN ACORDES vuelve a "Automática"
+    if (getParam ("progression") > 0.5f)
     {
-        hookLocked = false;
-        ++ver;           // solo cambia el estado del botón
-        return;
+        restoring = true;
+        if (auto* p = apvts.getParameter ("progression")) p->setValueNotifyingHost (0.0f);
+        restoring = false;
+        syncSettings();
     }
-    pushHistory();
-    hookLocked = true;
-    lockedHook = comp.hook;
-    recipe.useHook = true;
-    recipe.hook = lockedHook;
-    recipe.seed = 1 + rnd.nextInt (999998);
-    recipe.forcedProgression.clear();     // otros acordes alrededor del mismo motivo
-    run (false);
+    composer.regenChords (r);
+    recompose();
 }
 
-void ZaytoProcessor::regenerate()
+void ZaytoProcessor::regenMelody()
 {
     pushHistory();
-    recipe.useHook = true;
-    recipe.hook = comp.hook;
-    recipe.forcedProgression = comp.progressionName;   // misma estructura armónica
-    recipe.seed = 1 + rnd.nextInt (999998);
-    run (false);
+    syncSettings();
+    zy::PyRandom r (rnd.nextInt64() & 0x7fffffff);
+    composer.regenMelody (r);
+    recompose();
+}
+
+void ZaytoProcessor::toggleLock (const std::string& part)
+{
+    pushHistory();
+    composer.toggleLock (part);
+    ++ver;
 }
 
 bool ZaytoProcessor::goBack()
 {
     if (history.empty()) return false;
-    auto s = history.back();
+    auto snap = history.back();
     history.pop_back();
-    recipe = s.recipe;
-    hookLocked = s.locked;
-    lockedHook = s.lockedHook;
-    cr = s.cr;
-    view = s.view;
-    selected = s.selected;
-    restoring = true;      // el cambio de perillas no dispara otra generación
-    apvts.replaceState (s.params);
+    restoring = true;
+    apvts.replaceState (snap.params);
     restoring = false;
     cancelPendingUpdate();
-    rerunPending = false;
-    if (view == View::Idea) run (false); else crRender();
+    recomposePending = replayPending = unpinPending = false;
+    composer = snap.c;
+    recompose();
     return true;
+}
+
+void ZaytoProcessor::applyProfile (int index)
+{
+    const auto& pr = zy::profiles()[(size_t) juce::jlimit (0, (int) zy::profiles().size() - 1, index)];
+    pushHistory();
+    applyingProfile = true;
+    for (auto& [id, v] : pr.knobs)
+        if (auto* p = apvts.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 ((float) v));
+    if (auto* p = apvts.getParameter ("profile")) p->setValueNotifyingHost (p->convertTo0to1 ((float) index));
+    applyingProfile = false;
+    cancelPendingUpdate();
+    recomposePending = replayPending = false;
+    composer.pinned.clear();
+    recompose();
 }
 
 void ZaytoProcessor::parameterChanged (const juce::String& id, float)
 {
-    if (restoring) return;
-    if (id == "humanize") replayPending = true;
-    else rerunPending = true;
+    if (restoring || applyingProfile) return;
+    if (id == "profile") { recomposePending = true; triggerAsyncUpdate(); return; }
+    for (auto* r : REPLAY) if (id == r) { replayPending = true; triggerAsyncUpdate(); return; }
+    if (! harmonyOnly (id)) unpinPending = true;
+    recomposePending = true;
     triggerAsyncUpdate();
 }
 
 void ZaytoProcessor::handleAsyncUpdate()
 {
-    // Mover una perilla vuelve a generar con la MISMA receta (misma semilla, mismo hook
-    // si está fijo): así se escucha qué hace la perilla. Nunca desde processBlock().
-    if (rerunPending.exchange (false))
+    // Mover una perilla vuelve a componer las partes no bloqueadas con LAS MISMAS semillas:
+    // es la misma idea, y se oye qué cambia la perilla. Nunca desde processBlock().
+    if (recomposePending.exchange (false))
     {
         replayPending = false;
-        if (callResponseMode()) crRender();
-        else run (false);
+        if (unpinPending.exchange (false)) composer.pinned.clear();
+        recompose();
     }
-    else if (replayPending.exchange (false)) { ++ver; pushPlayable(); }
+    else if (replayPending.exchange (false)) { ++ver; rebuildPlayable(); }
 }
 
 //==============================================================================
-juce::String ZaytoProcessor::chordNames() const
+void ZaytoProcessor::listen (const juce::String& what)
 {
-    juce::StringArray out;
-    for (int i = 0; i < juce::jmin (4, (int) comp.chords.size()); ++i)
-    {
-        auto& c = comp.chords[(size_t) i];
-        int pc = zy::pymod (comp.params.rootNote + zy::MINOR[(size_t) zy::pymod (c.root, 7)], 12);
-        String q = c.quality == "m" ? "m" : c.quality == "m7" ? "m7" : c.quality == "maj7" ? "maj7" : c.quality == "7" ? "7" : "";
-        out.add (String (zy::NOTE_NAMES[pc]) + q);
-    }
-    return out.joinIntoString (" ");
+    listenWhat = what;
+    rebuildSchedule();
+    previewOn = true;
+    restartFlag = true;
 }
 
-juce::String ZaytoProcessor::midiFileName() const
+void ZaytoProcessor::stopPreview()
 {
-    auto key = String (zy::NOTE_NAMES[comp.params.rootNote]).replace ("#", "s") + "m";
-    String what = view == View::Call ? "CALL" : view == View::Pair ? "CALL_RESP" + String (selected + 1)
-                : view == View::Phrase ? "FRASE" + String (comp.params.bars) + "c" : "LEAD";
-    return "ZAYTO_" + what + "_" + key + "_s" + String ((juce::int64) comp.params.seed) + ".mid";
+    previewOn = false;
 }
 
-juce::MemoryBlock ZaytoProcessor::leadMidi() const
+juce::String ZaytoProcessor::statusText() const
 {
-    auto pl = zy::makePlayable (comp, getParam ("humanize"));
-    return zy::toMidiFile (pl.lead, (int) std::round (hostBpm.load()), "LEAD");
+    juce::StringArray chords;
+    for (auto& h : current.harmony) chords.add (String (h.name()));
+    String what = isAAAB() ? String::fromUTF8 ("hook AAAB") : String::fromUTF8 ("respuesta: ") + String::fromUTF8 (zy::modeLabel (current.responseMode).c_str());
+    return String (current.melody.params.bars) + String::fromUTF8 (" compases  ·  ") + what + String::fromUTF8 ("  ·  ") + chords.joinIntoString ("  ");
 }
 
-void ZaytoProcessor::togglePreview()
+juce::String ZaytoProcessor::fileName (const juce::String& kind) const
 {
-    previewOn = ! previewOn.load();
-    restart = true;
+    auto key = String (zy::NOTE_NAMES[current.melody.params.rootNote]).replace ("#", "s") + "m";
+    String prof = String (zy::profiles()[(size_t) composer.s.profile].id).toUpperCase();
+    String what = kind == "chords" ? "ACORDES" : kind == "lead" ? "MELODIA" : "COMPLETA";
+    return "ZAYTO_" + what + "_" + prof + "_" + key + "_" + String (current.melody.params.bars) + "c_"
+           + String ((juce::int64) (composer.seeds.call % 100000)) + ".mid";
+}
+
+juce::MemoryBlock ZaytoProcessor::midiFile (const juce::String& kind) const
+{
+    return zy::toMidiFile (*playable, (int) std::round (hostBpm.load()), kind);
 }
 
 //==============================================================================
@@ -451,20 +391,7 @@ void ZaytoProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
     buffer.clear();
-
-    juce::MidiBuffer lead, chords, bass;
-    auto pl = std::atomic_load (&playable);
-    const bool on = previewOn.load() && pl != nullptr;
-
-    auto releaseAll = [&] (int pos)
-    {
-        for (int p = 0; p < 128; ++p)
-        {
-            if (heldLead[(size_t) p]) { lead.addEvent (juce::MidiMessage::noteOff (1, p), pos); heldLead[(size_t) p] = false; }
-            if (heldChord[(size_t) p]) { chords.addEvent (juce::MidiMessage::noteOff (1, p), pos); heldChord[(size_t) p] = false; }
-            if (heldBass[(size_t) p]) { bass.addEvent (juce::MidiMessage::noteOff (1, p), pos); heldBass[(size_t) p] = false; }
-        }
-    };
+    outEvents.clear();
 
     bool hostPlaying = false;
     double bpm = 145.0, hostPpq = 0.0;
@@ -473,96 +400,57 @@ void ZaytoProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
         {
             if (auto b = pos->getBpm()) { bpm = *b; hostBpm = bpm; }
             hostPlaying = pos->getIsPlaying();
-            if (auto q = pos->getPpqPosition()) hostPpq = *q; else hostPlaying = false;
+            if (auto q = pos->getPpqPosition()) hostPpq = *q;
         }
 
-    if (restart.exchange (false) || (! on && wasOn)) { releaseAll (0); tick = 0.0; }
+    const bool on = previewOn.load();
+    auto sched = std::atomic_load (&schedule);
+    if (sched != playingSched) { scheduler.setSchedule (sched, outEvents); playingSched = sched; }
+    if (restartFlag.exchange (false)) scheduler.restart (outEvents);
+    if (! on && wasOn) scheduler.stop (outEvents);
+    if (on && ! wasOn) scheduler.restart (outEvents);
+    // FL arranca: el preview arranca con él, en el mismo lugar del compás. Después corre
+    // con su propio reloj: los loops de FL (un pattern de 1 compás) no lo cortan.
+    if (on && hostPlaying && ! hostWasPlaying)
+        scheduler.restart (outEvents, std::fmod (juce::jmax (0.0, hostPpq), 4.0) * zy::PPQ);
+    hostWasPlaying = hostPlaying;
 
     if (on)
     {
-        const double loopLen = (double) pl->lengthPpq();
         const double rate = bpm * zy::PPQ / (60.0 * sr);
-        if (hostPlaying)
-        {
-            // con FL en play, el preview sigue la posición del proyecto
-            double t = std::fmod (hostPpq * zy::PPQ, loopLen);
-            if (t < 0) t += loopLen;
-            if (std::abs (t - tick) > rate * 4 + 1) { releaseAll (0); }
-            tick = t;
-        }
-
-        auto segment = [&] (double s0, double s1, double baseSample)
-        {
-            auto toSample = [&] (double t) { return juce::jlimit (0, n - 1, (int) (baseSample + (t - s0) / rate)); };
-            auto play = [&] (const std::vector<zy::PNote>& list, juce::MidiBuffer& buf, std::array<bool, 128>& held)
-            {
-                for (auto& nt : list)
-                {
-                    double end = juce::jmin ((double) (nt.start + nt.len), loopLen - 1.0);
-                    if (end >= s0 && end < s1 && held[(size_t) nt.pitch])
-                    {
-                        buf.addEvent (juce::MidiMessage::noteOff (1, nt.pitch), toSample (end));
-                        held[(size_t) nt.pitch] = false;
-                    }
-                }
-                for (auto& nt : list)
-                    if (nt.start >= s0 && nt.start < s1)
-                    {
-                        int pos = toSample (nt.start);
-                        if (held[(size_t) nt.pitch]) buf.addEvent (juce::MidiMessage::noteOff (1, nt.pitch), pos);
-                        buf.addEvent (juce::MidiMessage::noteOn (1, nt.pitch, (juce::uint8) juce::jlimit (1, 127, nt.vel)), pos);
-                        held[(size_t) nt.pitch] = true;
-                    }
-            };
-            play (pl->lead, lead, heldLead);
-            play (pl->chords, chords, heldChord);
-            play (pl->bass, bass, heldBass);
-        };
-
-        double a = tick, b = tick + n * rate;
-        if (b >= loopLen)
-        {
-            segment (a, loopLen, 0.0);
-            const double first = (loopLen - a) / rate;
-            releaseAll (juce::jlimit (0, n - 1, (int) first));
-            segment (0.0, b - loopLen, first);
-            tick = std::fmod (b - loopLen, loopLen);
-        }
-        else
-        {
-            segment (a, b, 0.0);
-            tick = b;
-        }
-        playPpq = tick;
+        scheduler.process (n, rate, getParam ("loop") > 0.5f, outEvents);
+        if (scheduler.isFinished()) { previewOn = false; playTick = -1.0; }
+        else playTick = (sched ? sched->startTick : 0.0) + scheduler.position();
     }
-    else playPpq = -1.0;
-    wasOn = on;
+    else playTick = -1.0;
+    wasOn = previewOn.load();
+
+    juce::MidiBuffer lead, chords;
+    for (auto& e : outEvents)
+    {
+        auto msg = e.vel > 0 ? juce::MidiMessage::noteOn (1, e.pitch, (juce::uint8) e.vel) : juce::MidiMessage::noteOff (1, e.pitch);
+        (e.part == 0 ? lead : chords).addEvent (msg, juce::jlimit (0, n - 1, e.sample));
+    }
 
     const int sound = (int) getParam ("sound");
     leadSynth.preset = sound == 1 ? (int) zy::Preset::Bell : (sound == 2 ? (int) zy::Preset::Pluck : (int) zy::Preset::Keys);
-    const float vol = getParam ("volume");
-    const bool guide = getParam ("guide") > 0.5f;
-
     leadSynth.render (buffer, lead, n);
-    if (guide)
-    {
-        juce::AudioBuffer<float> tmp (buffer.getNumChannels(), n);
-        tmp.clear();
-        chordSynth.render (tmp, chords, n);
-        bassSynth.render (tmp, bass, n);
-        for (int c = 0; c < buffer.getNumChannels(); ++c) buffer.addFrom (c, 0, tmp, c, 0, n, 0.45f);
-    }
-    else
-    {
-        chordSynth.allOff();
-        bassSynth.allOff();
-    }
-    buffer.applyGain (vol);
+    juce::AudioBuffer<float> tmp (buffer.getNumChannels(), n);
+    tmp.clear();
+    chordSynth.render (tmp, chords, n);
+    for (int c = 0; c < buffer.getNumChannels(); ++c) buffer.addFrom (c, 0, tmp, c, 0, n, 0.55f);
+    buffer.applyGain (getParam ("volume"));
 
-    // el lead también sale por MIDI (para mandarlo a otro instrumento si querés)
+    // la composición también sale por MIDI: melodía en el canal 1, acordes en el 2
     juce::MidiBuffer out;
     out.addEvents (midi, 0, n, 0);
     out.addEvents (lead, 0, n, 0);
+    for (const auto m : chords)
+    {
+        auto msg = m.getMessage();
+        msg.setChannel (2);
+        out.addEvent (msg, m.samplePosition);
+    }
     midi.swapWith (out);
 }
 
@@ -570,50 +458,23 @@ void ZaytoProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
 void ZaytoProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     auto state = apvts.copyState();
-    state.setProperty ("seed", String ((juce::int64) recipe.seed), nullptr);
-    juce::StringArray av;
-    for (auto& a : recipe.avoid) av.add (a);
-    state.setProperty ("avoid", av.joinIntoString (","), nullptr);
-    state.setProperty ("useHook", recipe.useHook, nullptr);
-    state.setProperty ("hook", juce::JSON::toString (motifToVar (recipe.hook), true), nullptr);
-    state.setProperty ("forcedProg", String (recipe.forcedProgression), nullptr);
-    state.setProperty ("locked", hookLocked, nullptr);
-    state.setProperty ("lockedHook", juce::JSON::toString (motifToVar (lockedHook), true), nullptr);
-    juce::StringArray rh;
-    for (auto& a : recentHooks) rh.add (a);
-    state.setProperty ("recent", rh.joinIntoString (","), nullptr);
-    state.setProperty ("view", (int) view, nullptr);
-    state.setProperty ("selected", selected, nullptr);
-    if (cr != nullptr)
-    {
-        // Call & Response: todo lo necesario para volver a la misma frase
-        auto* o = new juce::DynamicObject();
-        o->setProperty ("seed", String ((juce::int64) cr->p.seed));
-        o->setProperty ("counter", String ((juce::int64) cr->counter));
-        juce::StringArray lk;
-        for (auto& x : cr->locked) lk.add (x);
-        o->setProperty ("locked", lk.joinIntoString (","));
-        if (cr->call) o->setProperty ("call", motifToVar (*cr->call));
-        if (cr->response) o->setProperty ("response", motifToVar (*cr->response));
-        if (cr->development) o->setProperty ("development", motifToVar (*cr->development));
-        if (cr->resolution) o->setProperty ("resolution", motifToVar (*cr->resolution));
-        if (cr->devSeed) o->setProperty ("devSeed", String ((juce::int64) *cr->devSeed));
-        if (cr->resSeed) o->setProperty ("resSeed", String ((juce::int64) *cr->resSeed));
-        o->setProperty ("responseMode", String (cr->responseMode));
-        juce::Array<juce::var> opts;
-        for (auto& op : cr->options)
-        {
-            auto* x = new juce::DynamicObject();
-            x->setProperty ("mode", String (op.mode));
-            x->setProperty ("total", op.total);
-            x->setProperty ("relation", op.relation);
-            x->setProperty ("seed", String ((juce::int64) op.seed));
-            x->setProperty ("motif", motifToVar (op.motif));
-            opts.add (juce::var (x));
-        }
-        o->setProperty ("options", opts);
-        state.setProperty ("cr", juce::JSON::toString (juce::var (o), true), nullptr);
-    }
+    auto* o = new juce::DynamicObject();
+    const auto& c = composer;
+    o->setProperty ("v", 2);
+    juce::Array<juce::var> sd { String ((juce::int64) c.seeds.chords), String ((juce::int64) c.seeds.call),
+                                String ((juce::int64) c.seeds.response), String ((juce::int64) c.seeds.development),
+                                String ((juce::int64) c.seeds.resolution), String ((juce::int64) c.seeds.phrasing) };
+    o->setProperty ("seeds", sd);
+    o->setProperty ("locks", setToString (c.locks));
+    o->setProperty ("pinned", setToString (c.pinned));
+    o->setProperty ("lastMode", String (c.lastResponseMode));
+    if (c.prog) o->setProperty ("prog", String (c.prog->first));
+    if (c.callOctaveRef) o->setProperty ("oct", *c.callOctaveRef);
+    if (c.callM) o->setProperty ("call", motifToVar (*c.callM));
+    if (c.respM) o->setProperty ("response", motifToVar (*c.respM));
+    if (c.devM) o->setProperty ("development", motifToVar (*c.devM));
+    if (c.resM) o->setProperty ("resolution", motifToVar (*c.resM));
+    state.setProperty ("song", juce::JSON::toString (juce::var (o), true), nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
 }
 
@@ -623,59 +484,40 @@ void ZaytoProcessor::setStateInformation (const void* data, int size)
     if (xml == nullptr) return;
     auto state = juce::ValueTree::fromXml (*xml);
     if (! state.hasType (apvts.state.getType())) return;
-    Recipe r;
-    r.seed = state.getProperty ("seed", "427").toString().getLargeIntValue();
-    auto split = [] (const juce::String& s)
-    {
-        std::vector<std::string> v;
-        for (auto& x : juce::StringArray::fromTokens (s, ",", "")) if (x.isNotEmpty()) v.push_back (x.toStdString());
-        return v;
-    };
-    r.avoid = split (state.getProperty ("avoid").toString());
-    r.useHook = (bool) state.getProperty ("useHook", false);
-    if (r.useHook) r.hook = motifFromVar (juce::JSON::parse (state.getProperty ("hook").toString()));
-    r.forcedProgression = state.getProperty ("forcedProg").toString().toStdString();
-    hookLocked = (bool) state.getProperty ("locked", false);
-    if (hookLocked) lockedHook = motifFromVar (juce::JSON::parse (state.getProperty ("lockedHook").toString()));
-    recentHooks = split (state.getProperty ("recent").toString());
-    auto crText = state.getProperty ("cr").toString();
-    auto savedView = (View) (int) state.getProperty ("view", 0);
-    selected = (int) state.getProperty ("selected", -1);
-    for (auto* k : { "seed", "avoid", "useHook", "hook", "forcedProg", "locked", "lockedHook", "recent", "view", "selected", "cr" })
-        state.removeProperty (k, nullptr);
-    recipe = r;
+    auto text = state.getProperty ("song").toString();
+    state.removeProperty ("song", nullptr);
     restoring = true;
     apvts.replaceState (state);
     restoring = false;
     cancelPendingUpdate();
-    rerunPending = false;
-    cr = nullptr;
-    if (crText.isNotEmpty())
+    recomposePending = replayPending = unpinPending = false;
+    zy::SongComposer c;
+    auto v = juce::JSON::parse (text);
+    if (v.isObject())
     {
-        auto v = juce::JSON::parse (crText);
-        auto p = currentParams();
-        p.seed = v["seed"].toString().getLargeIntValue();
-        p.progression = (int) getParam ("progression") > 0 ? p.progression : std::string();
-        cr = std::make_shared<zy::CallResponseComposer> (p);
-        cr->setParams (p);
-        cr->counter = v["counter"].toString().getLargeIntValue();
-        for (auto& x : juce::StringArray::fromTokens (v["locked"].toString(), ",", "")) if (x.isNotEmpty()) cr->locked.insert (x.toStdString());
-        if (v.hasProperty ("call")) cr->call = motifFromVar (v["call"]);
-        if (v.hasProperty ("response")) cr->response = motifFromVar (v["response"]);
-        if (v.hasProperty ("development")) cr->development = motifFromVar (v["development"]);
-        if (v.hasProperty ("resolution")) cr->resolution = motifFromVar (v["resolution"]);
-        if (v.hasProperty ("devSeed")) cr->devSeed = v["devSeed"].toString().getLargeIntValue();
-        if (v.hasProperty ("resSeed")) cr->resSeed = v["resSeed"].toString().getLargeIntValue();
-        cr->responseMode = v["responseMode"].toString().toStdString();
-        if (auto* arr = v["options"].getArray())
-            for (auto& x : *arr)
-                cr->options.push_back ({ x["mode"].toString().toStdString(), motifFromVar (x["motif"]), (double) x["total"],
-                                         (double) x["relation"], x["seed"].toString().getLargeIntValue() });
-        if (! cr->call) cr = nullptr;
+        if (auto* sd = v["seeds"].getArray(); sd != nullptr && sd->size() == 6)
+            c.seeds = { (*sd)[0].toString().getLargeIntValue(), (*sd)[1].toString().getLargeIntValue(), (*sd)[2].toString().getLargeIntValue(),
+                        (*sd)[3].toString().getLargeIntValue(), (*sd)[4].toString().getLargeIntValue(), (*sd)[5].toString().getLargeIntValue() };
+        c.locks = setFromString (v["locks"].toString());
+        c.pinned = setFromString (v["pinned"].toString());
+        c.lastResponseMode = v["lastMode"].toString().toStdString();
+        if (v.hasProperty ("prog"))
+            if (auto* p = zy::findProgression (v["prog"].toString().toStdString()))
+            {
+                c.prog = std::make_pair (v["prog"].toString().toStdString(), *p);
+                if (getParam ("extensions") < 35)
+                    for (auto& x : c.prog->second) { if (x.quality == "m7") x.quality = "m"; else if (x.quality == "maj7") x.quality = ""; }
+            }
+        if (v.hasProperty ("oct")) c.callOctaveRef = (int) v["oct"];
+        if (v.hasProperty ("call")) c.callM = motifFromVar (v["call"]);
+        if (v.hasProperty ("response")) c.respM = motifFromVar (v["response"]);
+        if (v.hasProperty ("development")) c.devM = motifFromVar (v["development"]);
+        if (v.hasProperty ("resolution")) c.resM = motifFromVar (v["resolution"]);
+        // lo que no estaba fijo se recompone igual desde las semillas
     }
-    view = savedView;
-    if (view != View::Idea && cr != nullptr) crRender();
-    else run (false);
+    composer = c;
+    history.clear();
+    recompose();
 }
 
 juce::AudioProcessorEditor* ZaytoProcessor::createEditor() { return new ZaytoEditor (*this); }

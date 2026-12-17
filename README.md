@@ -1,11 +1,14 @@
 # ZAYTO — generador MIDI, modo ZAYTOVEN
 
-Plugin personal de **Viszeversza** (VST3 + AU, Mac) para FL Studio. Genera melodías (solo MIDI, sin drums):
+Plugin personal de **Viszeversza** (VST3 + AU, Mac) para FL Studio. Solo MIDI, sin drums.
 
-- **HOOK · AAAB**: GENERATE / KEEP HOOK / REGENERATE.
-- **CALL & RESPONSE**: generás un CALL, lo fijás, pedís 10 respuestas, elegís una y la desarrollás en una frase de 2/4/8/16 compases.
+GENERATE arma una composición completa: progresión con voicings (inversiones, conducción de voces,
+7mas/9nas/sus, acordes de paso gospel) + melodía CALL → RESPONSE → DESARROLLO → FINAL (4, 8 o 16 compases).
+Después cambiás cada parte por separado (NUEVO CALL, NUEVA RESPUESTA, NUEVOS ACORDES, NUEVA MELODÍA)
+o la FIJÁS. 5 perfiles: GOSPEL PIANO, ZAYTOVEN, DARK TRAP, SOUL / R&B, MELODIC TRAP.
 
-Arrastrás el MIDI directo a FL. Los acordes y el bajo de guía se escuchan adentro del plugin y no se exportan.
+El preview y el MIDI que arrastrás son exactamente lo mismo. Se exporta COMPLETA (pistas CHORDS + LEAD),
+solo ACORDES o solo MELODÍA.
 
 ## Cómo bajarlo
 1. Pestaña **Actions** → el último "Compilar ZAYTO (Mac)" con tilde verde.
@@ -16,4 +19,5 @@ Arrastrás el MIDI directo a FL. Los acordes y el bajo de guía se escuchan aden
 ## Estructura
 - `Source/Engine` — motor de composición (C++, idéntico nota por nota al prototipo de Python).
 - `prototipo/` — prototipo en Python.
-- `tests/` — pruebas del plugin y de paridad con Python.
+- `Source/Scheduler.h` — reproductor del preview.
+- `tests/` — pruebas: reproductor (`SchedulerTest`), composición (`SongTest`), plugin completo (`PluginTest`).

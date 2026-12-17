@@ -632,7 +632,7 @@ const Motif& CallResponseComposer::newCall (std::optional<long long> seed)
 {
     if (locked.count ("call") && call) return *call;
     PyRandom rng (seed ? *seed : nextSeed (1));
-    auto prof = engine.profile (p.bounce);
+    auto prof = engine.profileFor (p);
     double target = engine.targetAttacks (p.density);
     Motif raw = engine.select (engine.byFunction ("HOOK", 1), prof, target, chords (4), rng);
     call = engine.shapeMotif (raw, target, prof, rng);
@@ -725,7 +725,7 @@ std::vector<std::pair<std::string, int>> CallResponseComposer::structure (int ba
 {
     const double h = p.hook / 100;
     if (bars <= 2) return { { "C", 0 }, { "R", 0 } };
-    if (bars <= 4) return { { "C", 0 }, { "R", 0 }, { "C", 1 }, { "Z", 0 } };
+    if (bars <= 4) return { { "C", 0 }, { "R", 0 }, { "D", 0 }, { "Z", 0 } };
     std::vector<std::pair<std::string, int>> a { { "C", 0 }, { "R", 0 }, { "C", 0 }, { "R", 1 }, { "D", 0 }, { "D2", 0 }, { "C", 1 }, { "Z", 0 } };
     std::vector<std::pair<std::string, int>> b { { "C", 0 }, { "R", 0 }, { "C", 0 }, { "D", 0 }, { "C", 1 }, { "R", 1 }, { "D2", 0 }, { "Z", 0 } };
     if (h >= 0.8) { a[5] = { "C", 2 }; b[6] = { "C", 2 }; }

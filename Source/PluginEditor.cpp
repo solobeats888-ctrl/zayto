@@ -3,16 +3,6 @@
 using juce::String;
 static String U (const char* s) { return String::fromUTF8 (s); }
 
-static String shortLabel (const std::string& mode)
-{
-    static const std::map<std::string, const char*> m {
-        { "ECHO", "eco" }, { "ANSWER_UP", "arriba" }, { "ANSWER_DOWN", "abajo" }, { "RHYTHMIC_FLIP", "otro ritmo" },
-        { "MELODIC_VARIATION", "otro dibujo" }, { "GOSPEL_FILL", "relleno gospel" }, { "SPARSE_ANSWER", "pocas notas" },
-        { "TENSION_RELEASE", "tensión" }, { "QUESTION_QUESTION", "pregunta" } };
-    auto it = m.find (mode);
-    return it == m.end() ? String (mode) : U (it->second);
-}
-
 //==============================================================================
 ZaytoLook::ZaytoLook()
 {
@@ -110,104 +100,120 @@ void PianoRoll::paint (juce::Graphics& g)
     auto r = getLocalBounds().toFloat();
     g.setColour (zcol::panel);
     g.fillRoundedRectangle (r, 8.0f);
-    const auto& c = proc.current();
+    const auto& s = proc.song();
+    const auto& c = s.melody;
     const int bars = c.params.bars;
-    if (c.notes.empty() || bars <= 0) return;
+    if (bars <= 0) return;
 
-    // leyenda de colores
-    struct Item { const char* t; juce::Colour col; };
-    const Item legend[] { { "nota del acorde", zcol::accentHi }, { "de paso", zcol::accent.brighter (0.35f) },
-                          { "tensión que resuelve", zcol::tension }, { "adorno", zcol::dim } };
-    float lx = r.getRight() - 470;
-    g.setFont (juce::FontOptions (12.0f));
-    for (auto& it : legend)
-    {
-        g.setColour (it.col);
-        g.fillRoundedRectangle (lx, r.getY() + 9, 10, 10, 2);
-        g.setColour (zcol::dim);
-        auto tw = (float) juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), U (it.t));
-        g.drawText (U (it.t), (int) lx + 14, (int) r.getY() + 5, (int) tw + 4, 18, juce::Justification::left);
-        lx += tw + 34;
-    }
-
-    auto area = r.reduced (12.0f, 8.0f).withTrimmedTop (34.0f);
-    int lo = 127, hi = 0;
-    for (auto& n : c.notes) { lo = juce::jmin (lo, n.midi); hi = juce::jmax (hi, n.midi); }
-    lo -= 2; hi += 2;
-    const float rowH = area.getHeight() / (float) (hi - lo + 1);
+    auto area = r.reduced (12.0f, 8.0f).withTrimmedTop (22.0f);
     const float total = (float) (bars * zy::TICKS_PER_BAR);
     auto xOf = [&] (double t) { return area.getX() + (float) (t / total) * area.getWidth(); };
 
+    // rango que se está escuchando
+    if (proc.isPreviewing())
+    {
+        auto [a, b] = proc.listenRange();
+        g.setColour (zcol::accent.withAlpha (0.12f));
+        g.fillRect (juce::Rectangle<float> (xOf (a * 48.0), r.getY() + 2, xOf (b * 48.0) - xOf (a * 48.0), r.getHeight() - 4));
+    }
+
+    // compases y secciones
+    g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
     for (int b = 0; b <= bars; ++b)
     {
-        float x = xOf (b * zy::TICKS_PER_BAR);
-        g.setColour (b % 4 == 0 ? zcol::line.brighter (0.4f) : zcol::line);
-        g.drawVerticalLine ((int) x, area.getY() - 16, area.getBottom());
-        if (b == bars) break;
-        if (bars <= 8)
-            for (int q = 1; q < 4; ++q)
-            {
-                g.setColour (zcol::line.withAlpha (0.4f));
-                g.drawVerticalLine ((int) xOf (b * zy::TICKS_PER_BAR + q * zy::TICKS_PER_BEAT), area.getY(), area.getBottom());
-            }
-        auto& ch = c.chords[(size_t) b];
-        int pc = zy::pymod (c.params.rootNote + zy::MINOR[(size_t) zy::pymod (ch.root, 7)], 12);
-        String q = ch.quality == "m" ? "m" : ch.quality == "m7" ? "m7" : ch.quality == "maj7" ? "maj7" : ch.quality == "7" ? "7" : "";
-        String lab = String (zy::NOTE_NAMES[pc]) + q;
-        if (proc.currentView() == ZaytoProcessor::View::Phrase && b < (int) c.plan.size())
+        const float x = xOf (b * 48.0);
+        g.setColour (zcol::line.brighter (b % 4 == 0 ? 0.4f : 0.1f));
+        g.drawVerticalLine ((int) x, area.getY() - 2, area.getBottom());
+        if (b < bars && b < (int) s.sections.size())
         {
-            static const std::map<std::string, const char*> roleName { { "C", "CALL" }, { "R", "RESP" }, { "D", "DES" },
-                                                                    { "D2", "DES" }, { "D3", "DES" }, { "Z", "FINAL" } };
-            auto it = roleName.find (c.plan[(size_t) b].motif);
-            if (it != roleName.end()) lab = String (it->second) + U ("  ·  ") + lab;
+            static const std::map<std::string, const char*> nm { { "CALL", "CALL" }, { "RESP", "RESPONSE" }, { "DES", "DESARROLLO" },
+                                                                 { "FINAL", "FINAL" }, { "A", "A (hook)" }, { "B", "B" } };
+            auto it = nm.find (s.sections[(size_t) b]);
+            g.setColour (s.sections[(size_t) b] == "CALL" || s.sections[(size_t) b] == "A" ? zcol::accentHi : zcol::dim);
+            g.drawText (String (b + 1) + "  " + U (it == nm.end() ? s.sections[(size_t) b].c_str() : it->second),
+                        (int) x + 5, (int) r.getY() + 4, (int) (xOf ((b + 1) * 48.0) - x) - 6, 16, juce::Justification::left, true);
         }
-        else if (proc.currentView() == ZaytoProcessor::View::Pair || proc.currentView() == ZaytoProcessor::View::Call)
-            lab = (b == 0 ? String ("CALL  ·  ") : String ("RESPUESTA  ·  ")) + lab;
-        g.setColour (zcol::text.withAlpha (0.85f));
-        g.setFont (juce::FontOptions (bars > 8 ? 11.0f : 12.5f, juce::Font::bold));
-        g.drawText (lab, (int) x + 5, (int) area.getY() - 18, (int) (area.getWidth() / bars) - 6, 16, juce::Justification::left);
     }
-    for (auto& n : c.notes)
+
+    // carril de acordes (abajo) y melodía (arriba)
+    const float split = area.getY() + area.getHeight() * 0.64f;
+    auto melArea = area.withBottom (split - 6);
+    auto chArea = area.withTop (split + 4);
+    g.setColour (zcol::line);
+    g.drawHorizontalLine ((int) split, area.getX(), area.getRight());
+
+    int clo = 127, chi = 0;
+    for (auto& h : s.harmony) { for (int m : h.rh) { clo = juce::jmin (clo, m); chi = juce::jmax (chi, m); } for (int m : h.lh) { clo = juce::jmin (clo, m); chi = juce::jmax (chi, m); } }
+    if (clo > chi) { clo = 36; chi = 72; }
+    const float crow = (chArea.getHeight() - 16) / (float) (chi - clo + 1);
+    for (auto& h : s.harmony)
     {
-        float x0 = xOf (n.tick), x1 = xOf (n.tick + n.dur);
-        float y = area.getBottom() - (float) (n.midi - lo + 1) * rowH;
-        auto col = n.func == "anchor" ? zcol::accentHi : n.func == "tension" ? zcol::tension
-                 : (n.func == "ornament" || n.func == "chromatic") ? zcol::dim : zcol::accent.brighter (0.35f);
-        g.setColour (col.withAlpha (0.45f + 0.55f * (float) n.vel / 115.0f));
-        g.fillRoundedRectangle (x0 + 0.5f, y + 1, juce::jmax (2.5f, x1 - x0 - 1.0f), juce::jmax (3.0f, rowH - 2), 2.0f);
+        const float x0 = xOf (h.start), x1 = xOf (h.start + h.dur);
+        g.setColour ((h.passing ? zcol::tension : zcol::chord).withAlpha (0.14f));
+        g.fillRoundedRectangle (x0 + 1, chArea.getY(), x1 - x0 - 2, chArea.getHeight(), 4.0f);
+        auto drawNote = [&] (int m, float alpha) {
+            const float y = chArea.getY() + 16 + (chi - m) * crow;
+            g.setColour ((h.passing ? zcol::tension : zcol::chord).withAlpha (alpha));
+            g.fillRoundedRectangle (x0 + 2, y, x1 - x0 - 4, juce::jmax (2.0f, crow - 1), 1.5f);
+        };
+        for (int m : h.lh) drawNote (m, 0.55f);
+        for (int m : h.rh) drawNote (m, 0.9f);
+        g.setColour (h.passing ? zcol::tension : zcol::text);
+        g.setFont (juce::FontOptions (h.passing ? 11.0f : 13.0f, juce::Font::bold));
+        g.drawText (String (h.name()), (int) x0 + 4, (int) chArea.getY() + 1, (int) (x1 - x0) - 6, 14, juce::Justification::left, true);
     }
-    double ppq = proc.previewPpq();
-    if (ppq >= 0)
+
+    if (! c.notes.empty())
     {
-        float x = xOf (ppq / zy::GRID_TO_PPQ);
+        int lo = 127, hi = 0;
+        for (auto& n : c.notes) { lo = juce::jmin (lo, n.midi); hi = juce::jmax (hi, n.midi); }
+        lo -= 2; hi += 2;
+        const float rowH = melArea.getHeight() / (float) (hi - lo + 1);
+        for (auto& n : c.notes)
+        {
+            auto col = n.func == "anchor" ? zcol::accentHi
+                     : n.func == "tension" ? zcol::tension
+                     : (n.func == "ornament" || n.func == "chromatic") ? zcol::dim
+                     : zcol::accent.brighter (0.35f);
+            const float x0 = xOf (n.tick), x1 = xOf (n.tick + n.dur);
+            g.setColour (col);
+            g.fillRoundedRectangle (x0, melArea.getY() + (hi - n.midi) * rowH, juce::jmax (3.0f, x1 - x0 - 1.5f), juce::jmax (3.0f, rowH - 1.0f), 2.0f);
+        }
+    }
+
+    const double t = proc.previewTick();
+    if (t >= 0)
+    {
+        const float x = xOf (t / zy::GRID_TO_PPQ);
         g.setColour (zcol::text);
-        g.drawVerticalLine ((int) x, area.getY() - 16, area.getBottom());
+        g.drawVerticalLine ((int) x, area.getY() - 2, area.getBottom());
     }
 }
 
 void DragPill::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat().reduced (1.0f);
-    g.setColour (isMouseOver() ? zcol::accent : zcol::panelHi);
+    g.setColour (isMouseOver() ? zcol::accent : (big ? zcol::accent.withAlpha (0.55f) : zcol::panelHi));
     g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
     g.setColour (zcol::accentHi);
     g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.5f);
     g.setColour (zcol::text);
-    g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
-    g.drawText (U ("⇣  ARRASTRÁ EL MIDI A FL"), getLocalBounds(), juce::Justification::centred);
+    g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+    g.drawText (text, getLocalBounds(), juce::Justification::centred);
 }
 
 //==============================================================================
-juce::Label& ZaytoEditor::caption (const String& keyName, const char* text, float size, bool dimmed)
+juce::Label& ZaytoEditor::label (const String& text, float size, bool bold, juce::Colour c)
 {
-    auto* l = captionLabels.add (new juce::Label());
-    l->setText (U (text), juce::dontSendNotification);
-    l->setFont (juce::FontOptions (size, dimmed ? juce::Font::plain : juce::Font::bold));
-    l->setColour (juce::Label::textColourId, dimmed ? zcol::dim : zcol::text);
+    auto* l = labels.add (new juce::Label());
+    l->setText (text, juce::dontSendNotification);
+    l->setFont (juce::FontOptions (size, bold ? juce::Font::bold : juce::Font::plain));
+    l->setColour (juce::Label::textColourId, c);
     l->setJustificationType (juce::Justification::topLeft);
     l->setMinimumHorizontalScale (1.0f);
+    l->setInterceptsMouseClicks (false, false);
     addAndMakeVisible (l);
-    cap[keyName] = l;
+    lab[text] = l;
     return *l;
 }
 
@@ -215,394 +221,373 @@ ZaytoEditor::ZaytoEditor (ZaytoProcessor& p) : AudioProcessorEditor (&p), proc (
 {
     setLookAndFeel (&look);
 
-    // --- modos
-    modeHook.setButtonText (U ("HOOK  ·  AAAB"));
-    modeCR.setButtonText (U ("CALL & RESPONSE"));
-    for (auto* b : { &modeHook, &modeCR })
-    {
-        b->getProperties().set ("fs", 15.0f);
-        addAndMakeVisible (*b);
-    }
-    modeHook.onClick = [this] { setMode (false); };
-    modeCR.onClick = [this] { setMode (true); };
-    caption ("modeExplain", "", 14.0f);
+    // PERFIL
+    for (size_t i = 0; i < zy::profiles().size(); ++i) profile.addItem (U (zy::profiles()[i].name.c_str()), (int) i + 1);
+    profile.setSelectedId ((int) proc.getParam ("profile") + 1, juce::dontSendNotification);
+    profile.onChange = [this] { proc.applyProfile (profile.getSelectedId() - 1); };
+    profile.setTooltip (U ("Cambia el carácter: mueve las perillas y cambia cómo elige acordes, voicings, respuestas y adornos. Mantiene la idea (mismas semillas)."));
+    addAndMakeVisible (profile);
+    profileDesc.setFont (juce::FontOptions (13.0f));
+    profileDesc.setColour (juce::Label::textColourId, zcol::dim);
+    profileDesc.setMinimumHorizontalScale (1.0f);
+    addAndMakeVisible (profileDesc);
+    label ("PERFIL", 12.0f, true, zcol::dim);
 
-    // --- perillas
-    const char* ids[8] { "hook", "bounce", "density", "variation", "register", "tension", "chordMovement", "humanize" };
-    const char* names[8] { "HOOK", "BOUNCE", "DENSITY", "VARIATION", "REGISTER", "TENSION", "CHORD MOVEMENT", "HUMANIZE" };
-    const char* descs[8] {
-        "Cuánto se repite el motivo. Alto: insistente.",
-        "Ritmo: tranquilo → sincopado → tresillos.",
-        "Cantidad de notas por compás.",
-        "Cuánto cambia el motivo al repetirse.",
-        "Registro: grave → agudo.",
-        "Color: tensiones (9na, sus) que resuelven.",
-        "Acordes: pocos cambios → cuatro con V7.",
-        "Toque humano: dinámica y timing." };
-    for (int i = 0; i < 8; ++i)
+    // ACCIONES
+    generate.setButtonText ("GENERATE");
+    generate.getProperties().set ("primary", true);
+    generate.getProperties().set ("fs", 24.0f);
+    generate.setTooltip (U ("Composición nueva completa: acordes + CALL, RESPONSE, desarrollo y final. Lo que esté FIJO queda."));
+    generate.onClick = [this] { proc.generate(); };
+    addAndMakeVisible (generate);
+    auto setupRegen = [this] (juce::TextButton& b, const char* text, const char* tip, std::function<void()> fn) {
+        b.setButtonText (U (text));
+        b.getProperties().set ("fs", 14.5f);
+        b.setTooltip (U (tip));
+        b.onClick = fn;
+        addAndMakeVisible (b);
+    };
+    setupRegen (regenCall, "NUEVO CALL", "Cambia solo el motivo del CALL. Los acordes quedan; la respuesta se adapta al CALL nuevo (si no está fija).", [this] { proc.regenCall(); });
+    setupRegen (regenResp, "NUEVA RESPUESTA", "Otra respuesta para el mismo CALL. Elegí el estilo abajo.", [this] { proc.regenResponse(); });
+    setupRegen (regenChords, "NUEVOS ACORDES", "Otra progresión. La melodía queda y sus notas se acomodan a los acordes nuevos.", [this] { proc.regenChords(); });
+    setupRegen (regenMelody, "NUEVA MELODÍA", "Melodía nueva sobre los mismos acordes (lo fijo queda).", [this] { proc.regenMelody(); });
+    for (auto& t : ZaytoProcessor::responseChoices()) respStyle.addItem (t, respStyle.getNumItems() + 1);
+    respA = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "responseStyle", respStyle);
+    respStyle.setTooltip (U ("Cómo contesta la RESPONSE al CALL. Al cambiarlo se escucha enseguida."));
+    addAndMakeVisible (respStyle);
+    label ("Estilo de respuesta", 12.5f, false, zcol::dim);
+    label (U ("Todo nuevo. Lo FIJO no cambia."), 12.5f, false, zcol::dim);
+
+    // PARTES
+    const std::pair<const char*, const char*> partDefs[] { { "chords", "ACORDES" }, { "call", "CALL" }, { "response", "RESPONSE" },
+                                                           { "development", "DESARROLLO" }, { "resolution", "FINAL" } };
+    for (size_t i = 0; i < parts.size(); ++i)
     {
-        auto& k = knobs[(size_t) i];
+        auto& pt = parts[i];
+        pt.id = partDefs[i].first;
+        pt.name = U (partDefs[i].second);
+        pt.lock.getProperties().set ("fs", 13.0f);
+        pt.lock.setClickingTogglesState (false);
+        pt.lock.onClick = [this, i] { proc.toggleLock (parts[i].id); };
+        pt.lock.setTooltip (U ("FIJAR: esta parte no cambia cuando regenerás ni cuando movés perillas."));
+        pt.play.getProperties().set ("fs", 13.0f);
+        pt.play.setButtonText (U ("▶ OÍR"));
+        pt.play.setTooltip (U ("Escuchar solo esta parte (en loop)."));
+        pt.play.onClick = [this, i] {
+            static const char* sec[] { "chords", "CALL", "RESP", "DES", "FINAL" };
+            String what = sec[i];
+            if (proc.isAAAB() && i == 1) what = "A";
+            if (proc.isPreviewing() && proc.listening() == what) proc.stopPreview();
+            else proc.listen (what);
+        };
+        addAndMakeVisible (pt.lock);
+        addAndMakeVisible (pt.play);
+    }
+
+    // PERILLAS
+    struct KD { const char* id; const char* name; const char* desc; };
+    const KD kd[12] {
+        { "density", "DENSIDAD", "pocas notas → muchas" },
+        { "hook", "REPETICIÓN", "cuánto vuelve el motivo" },
+        { "register", "REGISTRO", "grave → agudo" },
+        { "bounce", "SÍNCOPA", "derecho → sincopado → tresillos" },
+        { "swing", "SWING", "atrasa las semicorcheas" },
+        { "humanize", "HUMANIZE", "dinámica y timing humano" },
+        { "extensions", "EXTENSIONES", "tríadas → 7mas → 9nas y sus" },
+        { "complexity", "COMPLEJIDAD", "acordes de paso y dominantes" },
+        { "chordMovement", "MOVIMIENTO", "pocos cambios → muchos acordes" },
+        { "ornament", "ADORNOS", "runs gospel y grace notes" },
+        { "tension", "TENSIÓN", "notas que tensan y resuelven" },
+        { "variation", "VARIACIÓN", "cuánto cambia al repetirse" } };
+    for (size_t i = 0; i < knobs.size(); ++i)
+    {
+        auto& k = knobs[i];
         k.slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-        k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 50, 20);
-        k.slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-        k.slider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
-        k.slider.setColour (juce::Slider::textBoxTextColourId, zcol::text);
-        k.name.setText (names[i], juce::dontSendNotification);
-        k.name.setJustificationType (juce::Justification::centred);
-        k.name.setFont (juce::FontOptions (15.0f, juce::Font::bold));
-        k.desc.setText (U (descs[i]), juce::dontSendNotification);
-        k.desc.setJustificationType (juce::Justification::centredTop);
-        k.desc.setFont (juce::FontOptions (12.5f));
+        k.slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        k.slider.setDoubleClickReturnValue (true, (double) zy::profiles()[1].knobs.at (kd[i].id));
+        k.att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, kd[i].id, k.slider);
+        k.slider.setTooltip (U (kd[i].desc));
+        addAndMakeVisible (k.slider);
+        k.name.setText (U (kd[i].name), juce::dontSendNotification);
+        k.name.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+        k.desc.setText (U (kd[i].desc), juce::dontSendNotification);
+        k.desc.setFont (juce::FontOptions (12.0f));
         k.desc.setColour (juce::Label::textColourId, zcol::dim);
-        k.desc.setMinimumHorizontalScale (1.0f);   // que pase a 2 líneas en vez de achicarse
-        for (auto* c : { (juce::Component*) &k.slider, (juce::Component*) &k.name, (juce::Component*) &k.desc }) addAndMakeVisible (c);
-        k.att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, ids[i], k.slider);
+        k.desc.setMinimumHorizontalScale (1.0f);
+        k.value.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        k.value.setColour (juce::Label::textColourId, zcol::accentHi);
+        for (auto* l : { &k.name, &k.desc, &k.value }) { l->setInterceptsMouseClicks (false, false); l->setJustificationType (juce::Justification::topLeft); addAndMakeVisible (*l); }
+        k.slider.onValueChange = [&k] { k.value.setText (String ((int) k.slider.getValue()), juce::dontSendNotification); };
+        k.value.setText (String ((int) k.slider.getValue()), juce::dontSendNotification);
     }
-    caption ("knobTitle", "PERILLAS  —  moverlas vuelve a generar con la misma semilla: escuchás qué hace cada una", 13.0f);
+    for (auto t : { U ("MELODÍA"), U ("GROOVE"), U ("ARMONÍA"), U ("EXPRESIÓN") }) label (t, 13.0f, true, zcol::accentHi);
 
-    // --- tonalidad, acordes, preview
-    caption ("sideTitle", "TONALIDAD Y ACORDES", 14.0f, false);
-    caption ("keyL", "Tonalidad", 13.0f);
-    caption ("progL", "Progresión", 13.0f);
-    caption ("harmL", "Armonía  ·  FOUNDATION: tríadas  ·  GOSPEL: 7mas y V7", 13.0f);
-    caption ("prevTitle", "PARA ESCUCHAR ACÁ ADENTRO", 14.0f, false);
-    caption ("soundL", "Sonido", 13.0f);
-    caption ("volL", "Volumen", 13.0f);
-    key.addItemList (ZaytoProcessor::keyNames(), 1);
-    juce::StringArray progs;
-    for (auto& s : ZaytoProcessor::progressionChoices()) progs.add (s.replace ("-", U ("  ")));
-    progression.addItemList (progs, 1);
-    harmony.addItemList ({ "FOUNDATION", "GOSPEL" }, 1);
-    sound.addItemList ({ "Piano", "Campana", "Pluck" }, 1);
-    for (auto* c : { &key, &progression, &harmony, &sound }) addAndMakeVisible (*c);
-    keyA = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "key", key);
-    progA = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "progression", progression);
-    harmA = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "harmony", harmony);
-    soundA = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "sound", sound);
-    guide.setButtonText (U ("Sumar acordes y bajo de guía (no se exportan)"));
-    guideA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "guide", guide);
-    addAndMakeVisible (guide);
+    // AJUSTES
+    auto combo = [this] (juce::ComboBox& b, const char* id, const juce::StringArray& items, std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>& a) {
+        b.addItemList (items, 1);
+        a = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, id, b);
+        addAndMakeVisible (b);
+    };
+    combo (key, "key", ZaytoProcessor::keyNames(), keyA);
+    combo (progression, "progression", ZaytoProcessor::progressionChoices(), progA);
+    combo (structure, "structure", { "CALL & RESPONSE", "HOOK AAAB" }, structA);
+    combo (bars, "bars", { "4 compases", "8 compases", "16 compases" }, barsA);
+    combo (sound, "sound", { "Piano", "Campana", "Pluck" }, soundA);
+    structure.setTooltip (U ("CALL & RESPONSE: pregunta, respuesta, desarrollo y final. HOOK AAAB: un hook que se repite 3 veces y un cierre."));
+    progression.setTooltip (U ("Automática: la elige el perfil según MOVIMIENTO. O elegí una fija."));
+    for (auto* t : { "Tonalidad", "Progresión", "Estructura", "Largo", "Sonido del preview", "Volumen" }) label (U (t), 12.5f, false, zcol::dim);
+    label ("AJUSTES", 13.0f, true, zcol::accentHi);
+    chordsOn.setButtonText ("Escuchar los acordes");
+    loop.setButtonText ("LOOP");
+    chordsA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "chordsOn", chordsOn);
+    loopA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "loop", loop);
+    chordsOn.onClick = [this] { if (proc.isPreviewing()) proc.listen (proc.listening()); };
+    addAndMakeVisible (chordsOn);
+    addAndMakeVisible (loop);
     volume.setSliderStyle (juce::Slider::LinearHorizontal);
     volume.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     volA = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, "volume", volume);
     addAndMakeVisible (volume);
 
-    // --- HOOK AAAB
-    generate.setButtonText ("GENERATE");
-    keepHook.setButtonText ("KEEP HOOK");
-    regenerate.setButtonText ("REGENERATE");
-    generate.getProperties().set ("primary", true);
-    for (auto* b : { &generate, &keepHook, &regenerate }) { b->getProperties().set ("fs", 18.0f); addAndMakeVisible (*b); }
-    caption ("genC", "Idea nueva. No repite los últimos motivos.", 13.0f);
-    caption ("keepC", "Deja fijo el motivo y cambia acordes y variaciones. Tocalo otra vez para soltarlo.", 13.0f);
-    caption ("regenC", "Mismo motivo y mismos acordes: otra versión.", 13.0f);
-    generate.onClick = [this] { proc.generateNew(); refresh(); };
-    keepHook.onClick = [this] { proc.keepHookToggle(); refresh(); };
-    regenerate.onClick = [this] { proc.regenerate(); refresh(); };
-
-    // --- CALL & RESPONSE
-    caption ("s1", "1  ·  CALL", 16.0f, false);
-    caption ("s2", "2  ·  RESPUESTAS", 16.0f, false);
-    caption ("s3", "3  ·  FRASE COMPLETA", 16.0f, false);
-    caption ("s1c", "El motivo que pregunta. Si te gusta, fijalo.", 13.0f);
-    caption ("s2c", "Tocá una respuesta para escucharla después del CALL.", 13.0f);
-    caption ("s3c", "Arma la frase con la respuesta elegida.", 13.0f);
-    caption ("barsL", "Compases", 13.0f);
-    newCall.setButtonText ("NUEVO CALL");
-    lockCall.setButtonText ("FIJAR CALL");
-    propose.setButtonText ("PEDIR 10 RESPUESTAS");
-    develop.setButtonText ("DESARROLLAR");
-    otherDev.setButtonText ("OTRO DESARROLLO");
-    otherEnd.setButtonText ("OTRO FINAL");
-    lockDev.setButtonText ("FIJAR DESARROLLO");
-    lockEnd.setButtonText ("FIJAR FINAL");
-    autoBtn.setButtonText (U ("TODO AUTOMÁTICO"));
-    newCall.getProperties().set ("primary", true);
-    develop.getProperties().set ("primary", true);
-    for (auto* b : { &newCall, &propose, &develop }) b->getProperties().set ("fs", 16.0f);
-    for (auto* b : { &lockCall, &otherDev, &otherEnd, &lockDev, &lockEnd, &autoBtn }) b->getProperties().set ("fs", 13.0f);
-    newCall.onClick = [this] { proc.crNewCall(); refresh(); };
-    lockCall.onClick = [this] { proc.crToggleLockCall(); refresh(); };
-    propose.onClick = [this] { proc.crPropose(); refresh(); };
-    develop.onClick = [this] { proc.crDevelop(); refresh(); };
-    otherDev.onClick = [this] { proc.crOtherDevelopment(); refresh(); };
-    otherEnd.onClick = [this] { proc.crOtherEnding(); refresh(); };
-    lockDev.onClick = [this] { proc.crToggleLock ("development"); refresh(); };
-    lockEnd.onClick = [this] { proc.crToggleLock ("resolution"); refresh(); };
-    autoBtn.onClick = [this] { proc.crAuto(); refresh(); };
-    autoBtn.setTooltip (U ("Hace los 3 pasos solo: CALL, elige una respuesta y desarrolla."));
-    for (auto* b : { &newCall, &lockCall, &propose, &develop, &otherDev, &otherEnd, &lockDev, &lockEnd, &autoBtn }) addAndMakeVisible (*b);
-    for (int i = 0; i < 10; ++i)
-    {
-        chips[(size_t) i].getProperties().set ("fs", 13.0f);
-        chips[(size_t) i].onClick = [this, i] { proc.crSelect (i); refresh(); };
-        addAndMakeVisible (chips[(size_t) i]);
-    }
-    bars.addItemList ({ "2", "4", "8", "16" }, 1);
-    barsA = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "crBars", bars);
-    addAndMakeVisible (bars);
-
-    // --- comunes
-    back.setButtonText (U ("◀  ANTERIOR"));
-    play.setButtonText (U ("▶  ESCUCHAR"));
-    back.getProperties().set ("fs", 15.0f);
+    // ABAJO
     play.getProperties().set ("fs", 16.0f);
-    back.setTooltip (U ("Vuelve a lo que había antes del último botón."));
-    play.setTooltip (U ("Suena adentro del plugin. Si FL está en play, sigue el proyecto."));
-    back.onClick = [this] { proc.goBack(); refresh(); };
-    play.onClick = [this] { proc.togglePreview(); refresh(); };
-    addAndMakeVisible (back);
+    play.onClick = [this] {
+        if (proc.isPreviewing()) proc.stopPreview();
+        else proc.listen ("all");
+    };
+    back.setButtonText (U ("◀ ANTERIOR"));
+    back.setTooltip (U ("Vuelve a la versión anterior (hasta 40 pasos)."));
+    back.onClick = [this] { proc.goBack(); };
     addAndMakeVisible (play);
-    status.setFont (juce::FontOptions (15.0f, juce::Font::bold));
-    status.setColour (juce::Label::textColourId, zcol::text);
+    addAndMakeVisible (back);
+    status.setFont (juce::FontOptions (13.5f));
+    status.setColour (juce::Label::textColourId, zcol::dim);
     addAndMakeVisible (status);
     addAndMakeVisible (roll);
-    pill.onDrag = [this] { dragOut(); };
-    pill.setTooltip (U ("Arrastrá este botón al piano roll o al playlist de FL. Exporta lo que se ve abajo."));
-    addAndMakeVisible (pill);
+    const char* pillText[] { "⇣ COMPLETA", "⇣ ACORDES", "⇣ MELODÍA" };
+    const char* pillKind[] { "full", "chords", "lead" };
+    const char* pillTip[] { "Arrastrá a FL: un MIDI con 2 pistas (CHORDS y LEAD).", "Arrastrá a FL solo los acordes.", "Arrastrá a FL solo la melodía." };
+    for (int i = 0; i < 3; ++i)
+    {
+        pills[(size_t) i].text = U (pillText[i]);
+        pills[(size_t) i].big = i == 0;
+        String kind = pillKind[i];
+        pills[(size_t) i].onDrag = [this, kind] { dragOut (kind); };
+        pills[(size_t) i].setTooltip (U (pillTip[i]));
+        addAndMakeVisible (pills[(size_t) i]);
+    }
+    label (U ("ARRASTRÁ A FL"), 12.0f, true, zcol::dim);
 
-    setSize (1080, 860);
-    lastMode = proc.callResponseMode();
+    setSize (1080, 870);
     refresh();
     startTimerHz (30);
 }
 
 ZaytoEditor::~ZaytoEditor() { stopTimer(); setLookAndFeel (nullptr); }
 
-void ZaytoEditor::setMode (bool callResponse)
-{
-    if (auto* prm = proc.apvts.getParameter ("mode"))
-    {
-        prm->beginChangeGesture();
-        prm->setValueNotifyingHost (callResponse ? 1.0f : 0.0f);
-        prm->endChangeGesture();
-    }
-}
-
 void ZaytoEditor::paint (juce::Graphics& g)
 {
     g.fillAll (zcol::bg);
     g.setColour (zcol::text);
     g.setFont (juce::FontOptions (30.0f, juce::Font::bold));
-    g.drawText ("ZAYTO", 24, 14, 120, 40, juce::Justification::left);
+    g.drawText ("ZAYTO", 22, 12, 140, 36, juce::Justification::left);
     g.setColour (zcol::accentHi);
-    g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-    g.drawText (U ("MODO ZAYTOVEN"), 130, 28, 130, 18, juce::Justification::left);
+    g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
+    g.drawText ("MODO ZAYTOVEN", 24, 46, 160, 16, juce::Justification::left);
     g.setColour (zcol::dim);
     g.setFont (juce::FontOptions (12.0f));
-    g.drawText (U ("Viszeversza · uso personal"), getWidth() - 220, 28, 196, 18, juce::Justification::right);
+    g.drawText ("Viszeversza", getWidth() - 160, 18, 140, 16, juce::Justification::right);
 
-    for (auto r : { knobPanel, sidePanel, actionPanel })
+    for (auto rr : { actionPanel, partPanel, knobPanel, sidePanel })
     {
         g.setColour (zcol::panel);
-        g.fillRoundedRectangle (r.toFloat(), 10.0f);
+        g.fillRoundedRectangle (rr.toFloat(), 10.0f);
     }
-    if (proc.callResponseMode())
+    // nombre de cada parte
+    for (size_t i = 0; i < parts.size(); ++i)
     {
-        g.setColour (zcol::line);
-        for (auto* k : { "s2", "s3" })
-            if (auto* l = cap[k]) g.drawVerticalLine (l->getX() - 14, (float) actionPanel.getY() + 14, (float) actionPanel.getBottom() - 14);
+        auto& pt = parts[i];
+        const bool enabled = ! proc.isAAAB() || i < 2;
+        g.setColour (proc.isLocked (pt.id) ? zcol::accent.withAlpha (0.35f) : zcol::panelHi);
+        g.fillRoundedRectangle (pt.area.toFloat(), 8.0f);
+        g.setColour (enabled ? zcol::text : zcol::dim.withAlpha (0.5f));
+        g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+        String nm = (proc.isAAAB() && i == 1) ? String ("HOOK") : pt.name;
+        g.drawText (nm, pt.area.reduced (10, 6).withHeight (20), juce::Justification::left);
+        if (proc.isLocked (pt.id))
+        {
+            g.setColour (zcol::accentHi);
+            g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
+            g.drawText ("FIJO", pt.area.reduced (10, 8).withHeight (16), juce::Justification::right);
+        }
+    }
+    // separadores de grupos de perillas
+    g.setColour (zcol::line);
+    for (int c = 1; c < 4; ++c)
+    {
+        const int x = knobPanel.getX() + c * knobPanel.getWidth() / 4;
+        g.drawVerticalLine (x, (float) knobPanel.getY() + 12, (float) knobPanel.getBottom() - 12);
     }
 }
 
 void ZaytoEditor::resized()
 {
     const int W = getWidth();
-    modeHook.setBounds (290, 16, 200, 40);
-    modeCR.setBounds (500, 16, 210, 40);
-    cap["modeExplain"]->setBounds (24, 64, W - 48, 22);
+    // cabecera: perfil
+    lab["PERFIL"]->setBounds (200, 10, 100, 16);
+    profile.setBounds (200, 28, 230, 34);
+    profileDesc.setBounds (444, 28, W - 444 - 20, 34);
 
-    // --- perillas
-    knobPanel = { 20, 92, 660, 316 };
-    cap["knobTitle"]->setBounds (knobPanel.getX() + 16, knobPanel.getY() + 10, knobPanel.getWidth() - 32, 18);
-    auto ka = knobPanel.reduced (10, 0).withTrimmedTop (34).withTrimmedBottom (6);
-    const int kw = ka.getWidth() / 4, kh = ka.getHeight() / 2;
-    for (int i = 0; i < 8; ++i)
+    // acciones
+    actionPanel = { 20, 74, W - 40, 112 };
+    generate.setBounds (actionPanel.getX() + 12, actionPanel.getY() + 12, 220, 66);
+    lab[U ("Todo nuevo. Lo FIJO no cambia.")]->setBounds (actionPanel.getX() + 12, actionPanel.getY() + 82, 230, 20);
     {
-        juce::Rectangle<int> cell (ka.getX() + (i % 4) * kw, ka.getY() + (i / 4) * kh, kw, kh);
-        auto& k = knobs[(size_t) i];
-        k.name.setBounds (cell.removeFromTop (20));
-        k.desc.setBounds (cell.removeFromBottom (34).reduced (6, 0));
-        k.slider.setBounds (cell.reduced (24, 0));
-    }
-
-    // --- tonalidad y acordes
-    sidePanel = { 696, 92, W - 716, 316 };
-    auto s = sidePanel.reduced (16, 10);
-    cap["sideTitle"]->setBounds (s.removeFromTop (20));
-    auto row = [&] (const char* lab, juce::ComboBox& cb)
-    {
-        cap[lab]->setBounds (s.removeFromTop (18));
-        cb.setBounds (s.removeFromTop (30));
-        s.removeFromTop (6);
-    };
-    row ("keyL", key);
-    row ("progL", progression);
-    row ("harmL", harmony);
-    s.removeFromTop (4);
-    cap["prevTitle"]->setBounds (s.removeFromTop (20));
-    auto sr = s.removeFromTop (30);
-    cap["soundL"]->setBounds (sr.removeFromLeft (60).withTrimmedTop (6));
-    sound.setBounds (sr.removeFromLeft (130));
-    sr.removeFromLeft (14);
-    cap["volL"]->setBounds (sr.removeFromLeft (62).withTrimmedTop (6));
-    volume.setBounds (sr);
-    s.removeFromTop (6);
-    guide.setBounds (s.removeFromTop (26));
-
-    // --- acciones
-    const bool crModeNow = proc.callResponseMode();
-    actionPanel = { 20, 420, W - 40, crModeNow ? 196 : 132 };
-    auto a = actionPanel.reduced (18, 14);
-    const bool crMode = proc.callResponseMode();
-    for (auto* c : { (juce::Component*) &generate, (juce::Component*) &keepHook, (juce::Component*) &regenerate,
-                     (juce::Component*) cap["genC"], (juce::Component*) cap["keepC"], (juce::Component*) cap["regenC"] })
-        c->setVisible (! crMode);
-    for (auto* c : { (juce::Component*) &newCall, (juce::Component*) &lockCall, (juce::Component*) &propose,
-                     (juce::Component*) &develop, (juce::Component*) &otherDev, (juce::Component*) &otherEnd,
-                     (juce::Component*) &lockDev, (juce::Component*) &lockEnd, (juce::Component*) &autoBtn,
-                     (juce::Component*) &bars, (juce::Component*) cap["s1"], (juce::Component*) cap["s2"],
-                     (juce::Component*) cap["s3"], (juce::Component*) cap["s1c"], (juce::Component*) cap["s2c"],
-                     (juce::Component*) cap["s3c"], (juce::Component*) cap["barsL"] })
-        c->setVisible (crMode);
-    for (int i = 0; i < 10; ++i) chips[(size_t) i].setVisible (crMode && i < (int) proc.crOptions().size());
-
-    if (! crMode)
-    {
-        const int bw = (a.getWidth() - 40) / 3;
-        auto col = [&] (juce::TextButton& b, const char* c)
+        int x = actionPanel.getX() + 250;
+        const int bw = (actionPanel.getRight() - 12 - x - 3 * 10) / 4;
+        for (auto* b : { &regenCall, &regenResp, &regenChords, &regenMelody })
         {
-            auto r = a.removeFromLeft (bw);
-            a.removeFromLeft (20);
-            b.setBounds (r.removeFromTop (62));
-            r.removeFromTop (8);
-            cap[c]->setBounds (r);
-        };
-        col (generate, "genC");
-        col (keepHook, "keepC");
-        col (regenerate, "regenC");
+            b->setBounds (x, actionPanel.getY() + 12, bw, 44);
+            x += bw + 10;
+        }
+        lab["Estilo de respuesta"]->setBounds (actionPanel.getX() + 250, actionPanel.getY() + 70, 140, 30);
+        respStyle.setBounds (actionPanel.getX() + 250 + 140, actionPanel.getY() + 66, 300, 32);
     }
-    else
+
+    // partes
+    partPanel = { 20, 194, W - 40, 82 };
     {
-        auto c1 = a.removeFromLeft (250);
-        a.removeFromLeft (28);
-        auto c3 = a.removeFromRight (300);
-        a.removeFromRight (28);
-        auto c2 = a;
-        cap["s1"]->setBounds (c1.removeFromTop (22));
-        cap["s1c"]->setBounds (c1.removeFromTop (20));
-        c1.removeFromTop (6);
-        newCall.setBounds (c1.removeFromTop (48));
-        c1.removeFromTop (8);
-        auto r1 = c1.removeFromTop (36);
-        lockCall.setBounds (r1.removeFromLeft (r1.getWidth() / 2 - 4));
-        r1.removeFromLeft (8);
-        autoBtn.setBounds (r1);
-
-        cap["s2"]->setBounds (c2.removeFromTop (22));
-        cap["s2c"]->setBounds (c2.removeFromTop (20));
-        c2.removeFromTop (6);
-        propose.setBounds (c2.removeFromTop (40).removeFromLeft (260));
-        c2.removeFromTop (8);
-        const int cw = (c2.getWidth() - 4 * 6) / 5, chh = (c2.getHeight() - 6) / 2;
-        for (int i = 0; i < 10; ++i)
-            chips[(size_t) i].setBounds (c2.getX() + (i % 5) * (cw + 6), c2.getY() + (i / 5) * (chh + 6), cw, chh);
-
-        cap["s3"]->setBounds (c3.removeFromTop (22));
-        cap["s3c"]->setBounds (c3.removeFromTop (20));
-        c3.removeFromTop (6);
-        auto r3 = c3.removeFromTop (40);
-        cap["barsL"]->setBounds (r3.removeFromLeft (70).withTrimmedTop (11));
-        bars.setBounds (r3.removeFromLeft (64).reduced (0, 4));
-        r3.removeFromLeft (10);
-        develop.setBounds (r3);
-        c3.removeFromTop (8);
-        auto r4 = c3.removeFromTop (30);
-        otherDev.setBounds (r4.removeFromLeft (r4.getWidth() / 2 - 3));
-        r4.removeFromLeft (6);
-        otherEnd.setBounds (r4);
-        c3.removeFromTop (6);
-        auto r5 = c3.removeFromTop (30);
-        lockDev.setBounds (r5.removeFromLeft (r5.getWidth() / 2 - 3));
-        r5.removeFromLeft (6);
-        lockEnd.setBounds (r5);
+        const int pw = (partPanel.getWidth() - 12 * 2 - 4 * 10) / 5;
+        int x = partPanel.getX() + 12;
+        for (auto& pt : parts)
+        {
+            pt.area = { x, partPanel.getY() + 8, pw, 66 };
+            pt.lock.setBounds (x + 8, partPanel.getY() + 38, pw / 2 - 12, 30);
+            pt.play.setBounds (x + pw / 2 + 4, partPanel.getY() + 38, pw / 2 - 12, 30);
+            x += pw + 10;
+        }
     }
 
-    // --- estado, piano roll y barra de abajo
-    status.setBounds (24, actionPanel.getBottom() + 10, W - 48, 22);
-    auto bottom = juce::Rectangle<int> (20, getHeight() - 62, W - 40, 46);
-    play.setBounds (bottom.removeFromLeft (200));
-    bottom.removeFromLeft (12);
-    back.setBounds (bottom.removeFromLeft (170));
-    pill.setBounds (bottom.removeFromRight (340));
-    const int rollTop = status.getBottom() + 4;
-    roll.setBounds (20, rollTop, W - 40, getHeight() - 62 - 12 - rollTop);
+    roll.setBounds (20, 284, W - 40, 230);
+    status.setBounds (24, 518, W - 48, 20);
+
+    // perillas: 4 grupos x 3
+    knobPanel = { 20, 544, 724, 252 };
+    const int gw = knobPanel.getWidth() / 4;
+    const char* groups[] { "MELODÍA", "GROOVE", "ARMONÍA", "EXPRESIÓN" };
+    for (int gi = 0; gi < 4; ++gi)
+    {
+        const int gx = knobPanel.getX() + gi * gw + 12;
+        lab[U (groups[gi])]->setBounds (gx, knobPanel.getY() + 8, gw - 20, 18);
+        for (int k = 0; k < 3; ++k)
+        {
+            auto& kn = knobs[(size_t) (gi * 3 + k)];
+            const int y = knobPanel.getY() + 30 + k * 74;
+            kn.slider.setBounds (gx - 4, y, 58, 58);
+            kn.name.setBounds (gx + 56, y + 2, gw - 66, 18);
+            kn.value.setBounds (gx + 56, y + 20, 40, 16);
+            kn.desc.setBounds (gx + 56, y + 36, gw - 64, 32);
+        }
+    }
+
+    // ajustes
+    sidePanel = { 756, 544, W - 756 - 20, 252 };
+    {
+        const int x = sidePanel.getX() + 14, w = sidePanel.getWidth() - 28;
+        lab["AJUSTES"]->setBounds (x, sidePanel.getY() + 8, w, 18);
+        const int half = (w - 10) / 2;
+        int y = sidePanel.getY() + 30;
+        lab["Tonalidad"]->setBounds (x, y, half, 16);
+        lab["Largo"]->setBounds (x + half + 10, y, half, 16);
+        key.setBounds (x, y + 17, half, 30);
+        bars.setBounds (x + half + 10, y + 17, half, 30);
+        y += 52;
+        lab[U ("Progresión")]->setBounds (x, y, w, 16);
+        progression.setBounds (x, y + 17, w, 30);
+        y += 52;
+        lab["Estructura"]->setBounds (x, y, half, 16);
+        lab["Sonido del preview"]->setBounds (x + half + 10, y, half, 16);
+        structure.setBounds (x, y + 17, half, 30);
+        sound.setBounds (x + half + 10, y + 17, half, 30);
+        y += 54;
+        lab["Volumen"]->setBounds (x, y + 4, 64, 16);
+        volume.setBounds (x + 64, y, w - 64, 24);
+        y += 28;
+        chordsOn.setBounds (x - 4, y, w - 80, 26);
+        loop.setBounds (x + w - 76, y, 80, 26);
+    }
+
+    // abajo
+    auto bottom = juce::Rectangle<int> (20, getHeight() - 62, W - 40, 48);
+    play.setBounds (bottom.removeFromLeft (210));
+    bottom.removeFromLeft (10);
+    back.setBounds (bottom.removeFromLeft (150));
+    auto pr = bottom.removeFromRight (520);
+    lab[U ("ARRASTRÁ A FL")]->setBounds (pr.getX() - 110, pr.getY() + 16, 104, 18);
+    pills[0].setBounds (pr.removeFromLeft (190));
+    pr.removeFromLeft (10);
+    pills[1].setBounds (pr.removeFromLeft (155));
+    pr.removeFromLeft (10);
+    pills[2].setBounds (pr);
 }
 
 void ZaytoEditor::refresh()
 {
-    const bool crMode = proc.callResponseMode();
-    modeHook.setToggleState (! crMode, juce::dontSendNotification);
-    modeCR.setToggleState (crMode, juce::dontSendNotification);
-    cap["modeExplain"]->setText (crMode
-        ? U ("CALL & RESPONSE: una frase que pregunta (CALL) y otra que contesta. Elegís la respuesta y el motor arma la frase.")
-        : U ("HOOK  ·  AAAB: un motivo que se repite tres veces y el cuarto compás cambia. Tocá GENERATE y escuchá."),
-        juce::dontSendNotification);
-
-    keepHook.setToggleState (proc.isHookLocked(), juce::dontSendNotification);
-    keepHook.setButtonText (proc.isHookLocked() ? U ("HOOK FIJO  ✓") : U ("KEEP HOOK"));
-
-    lockCall.setToggleState (proc.crCallLocked(), juce::dontSendNotification);
-    lockCall.setButtonText (proc.crCallLocked() ? U ("CALL FIJO ✓") : U ("FIJAR CALL"));
-    newCall.setEnabled (! proc.crCallLocked());
-    newCall.setTooltip (proc.crCallLocked() ? U ("El CALL está fijo. Tocá CALL FIJO para soltarlo.") : U ("Un CALL nuevo."));
-    const bool phrase = proc.currentView() == ZaytoProcessor::View::Phrase;
-    otherDev.setEnabled (phrase && ! proc.crLocked ("development"));
-    otherEnd.setEnabled (phrase && ! proc.crLocked ("resolution"));
-    lockDev.setEnabled (phrase);
-    lockEnd.setEnabled (phrase);
-    lockDev.setToggleState (proc.crLocked ("development"), juce::dontSendNotification);
-    lockEnd.setToggleState (proc.crLocked ("resolution"), juce::dontSendNotification);
-    lockDev.setButtonText (proc.crLocked ("development") ? U ("DESARROLLO FIJO ✓") : U ("FIJAR DESARROLLO"));
-    lockEnd.setButtonText (proc.crLocked ("resolution") ? U ("FINAL FIJO ✓") : U ("FIJAR FINAL"));
-    const auto& opts = proc.crOptions();
-    for (int i = 0; i < 10; ++i)
+    const bool aaab = proc.isAAAB();
+    profile.setSelectedId ((int) proc.getParam ("profile") + 1, juce::dontSendNotification);
+    profileDesc.setText (U (zy::profiles()[(size_t) proc.getParam ("profile")].description.c_str()), juce::dontSendNotification);
+    regenResp.setEnabled (! aaab && ! proc.isLocked ("response"));
+    respStyle.setEnabled (! aaab);
+    regenCall.setButtonText (aaab ? U ("NUEVO HOOK") : U ("NUEVO CALL"));
+    regenCall.setEnabled (! proc.isLocked ("call"));
+    regenChords.setEnabled (! proc.isLocked ("chords"));
+    for (size_t i = 0; i < parts.size(); ++i)
     {
-        auto& c = chips[(size_t) i];
-        if (i < (int) opts.size())
-        {
-            c.setButtonText (String (i + 1) + U ("  ·  ") + shortLabel (opts[(size_t) i].mode));
-            c.setTooltip (U ("Respuesta ") + String (i + 1) + ": " + String::fromUTF8 (zy::modeLabel (opts[(size_t) i].mode).c_str()));
-            c.setToggleState (i == proc.crSelected(), juce::dontSendNotification);
-        }
-        c.setVisible (crMode && i < (int) opts.size());
+        auto& pt = parts[i];
+        const bool enabled = ! aaab || i < 2;
+        pt.lock.setEnabled (enabled);
+        pt.play.setEnabled (enabled);
+        const bool locked = proc.isLocked (pt.id);
+        pt.lock.setToggleState (locked, juce::dontSendNotification);
+        pt.lock.setButtonText (locked ? U ("✓ FIJO") : U ("FIJAR"));
     }
-
-    back.setEnabled (proc.canGoBack());
-    play.setToggleState (proc.isPreviewing(), juce::dontSendNotification);
-    play.setButtonText (proc.isPreviewing() ? U ("■  PARAR") : U ("▶  ESCUCHAR"));
     status.setText (proc.statusText(), juce::dontSendNotification);
-    lastVersion = proc.version();
-    if (crMode != lastMode) { lastMode = crMode; resized(); repaint(); }
+    back.setEnabled (proc.canGoBack());
     roll.repaint();
+    repaint (partPanel);
 }
 
 void ZaytoEditor::timerCallback()
 {
-    if (proc.version() != lastVersion || proc.isPreviewing() != lastPreview || proc.callResponseMode() != lastMode)
+    const bool on = proc.isPreviewing();
+    const auto what = proc.listening();
+    if (proc.version() != lastVersion) { lastVersion = proc.version(); refresh(); }
+    if (on != lastPreview || what != lastListen)
     {
-        lastPreview = proc.isPreviewing();
-        refresh();
+        lastPreview = on;
+        lastListen = what;
+        play.setButtonText (on ? U ("■ PARAR") : U ("▶ ESCUCHAR TODO"));
+        play.setToggleState (on && what == "all", juce::dontSendNotification);
+        static const char* sec[] { "chords", "CALL", "RESP", "DES", "FINAL" };
+        for (size_t i = 0; i < parts.size(); ++i)
+        {
+            String s = sec[i];
+            if (proc.isAAAB() && i == 1) s = "A";
+            const bool playing = on && what == s;
+            parts[i].play.setButtonText (playing ? U ("■ PARAR") : U ("▶ OÍR"));
+            parts[i].play.setToggleState (playing, juce::dontSendNotification);
+        }
+        roll.repaint();
     }
-    if (proc.isPreviewing()) roll.repaint();
+    if (on) roll.repaint();
 }
 
-void ZaytoEditor::dragOut()
+void ZaytoEditor::dragOut (const String& kind)
 {
     auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ZAYTO MIDI");
     dir.createDirectory();
-    auto f = dir.getChildFile (proc.midiFileName());
-    auto data = proc.leadMidi();
+    auto f = dir.getChildFile (proc.fileName (kind));
+    auto data = proc.midiFile (kind);
     if (! f.replaceWithData (data.getData(), data.getSize())) return;
     performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this);
 }

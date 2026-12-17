@@ -1,20 +1,12 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
-#include "Engine/Composition.h"
-#include "Engine/CallResponse.h"
+#include "Engine/Song.h"
 #include "Performance.h"
 #include "PreviewSynth.h"
+#include "Scheduler.h"
 
-// Lo que hace falta para volver a generar EXACTAMENTE la misma idea (modo HOOK AAAB).
-struct Recipe
-{
-    long long seed = 427;
-    std::vector<std::string> avoid;      // hooks recientes que se evitaron
-    bool useHook = false;                // KEEP HOOK / REGENERATE: hook fijo
-    zy::Motif hook;
-    std::string forcedProgression;       // REGENERATE: misma progresión
-};
-
+// ZAYTO: abrís, tocás GENERATE y tenés una composición completa (acordes + CALL,
+// RESPONSE, DESARROLLO y FINAL). Después cambiás cada parte por separado o la bloqueás.
 class ZaytoProcessor : public juce::AudioProcessor,
                        private juce::AudioProcessorValueTreeState::Listener,
                        private juce::AsyncUpdater
@@ -44,93 +36,79 @@ public:
     void setStateInformation (const void*, int) override;
 
     //==========================================================================
-    // Modo HOOK (AAAB)
-    void generateNew();
-    void keepHookToggle();
-    void regenerate();
-    bool isHookLocked() const { return hookLocked; }
-
-    // Modo CALL & RESPONSE
-    enum class View { Idea, Call, Pair, Phrase };
-    bool callResponseMode() const { return getParam ("mode") > 0.5f; }
-    void crNewCall();
-    void crToggleLockCall();
-    bool crCallLocked() const { return cr != nullptr && cr->locked.count ("call") > 0; }
-    void crPropose();
-    const std::vector<zy::ResponseOption>& crOptions() const { static const std::vector<zy::ResponseOption> none; return cr ? cr->options : none; }
-    int crSelected() const { return selected; }
-    void crSelect (int k);
-    void crDevelop();
-    void crOtherDevelopment();
-    void crOtherEnding();
-    void crToggleLock (const std::string& section);
-    bool crLocked (const std::string& section) const { return cr != nullptr && cr->locked.count (section) > 0; }
-    void crAuto();
-    View currentView() const { return view; }
-
-    // comunes
+    // acciones
+    void generate();
+    void regenCall();
+    void regenResponse();
+    void regenChords();
+    void regenMelody();
+    void toggleLock (const std::string& part);
+    bool isLocked (const std::string& part) const { return composer.isLocked (part); }
     bool goBack();
     bool canGoBack() const { return ! history.empty(); }
-    const zy::Composition& current() const { return comp; }
-    int version() const { return ver; }
-    juce::String chordNames() const;
-    juce::String statusText() const;
-    juce::String midiFileName() const;
-    juce::MemoryBlock leadMidi() const;
-    void togglePreview();
+    void applyProfile (int index);       // pone las perillas del perfil y recompone
+    bool isAAAB() const { return getParam ("structure") > 0.5f; }
+
+    // escucha: "all" = todo, "chords" = solo acordes, o una sección (CALL RESP DES FINAL A B)
+    void listen (const juce::String& what);
+    void stopPreview();
     bool isPreviewing() const { return previewOn.load(); }
-    double previewPpq() const { return playPpq.load(); }
+    juce::String listening() const { return listenWhat; }
+    double previewTick() const { return playTick.load(); }   // en 960 PPQ, -1 = parado
+    std::pair<int, int> listenRange() const { return range; } // compases [a, b)
+
+    // datos
+    const zy::Song& song() const { return current; }
+    const zy::Playable& playableNow() const { return *playable; }
+    int version() const { return ver; }
+    juce::String statusText() const;
+    juce::String fileName (const juce::String& kind) const;      // kind: full | chords | lead
+    juce::MemoryBlock midiFile (const juce::String& kind) const;
 
     float getParam (const juce::String& id) const;
     juce::AudioProcessorValueTreeState apvts;
 
     static const juce::StringArray& keyNames();
     static juce::StringArray progressionChoices();
+    static juce::StringArray responseChoices();
+    static const char* const KNOBS[12];
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout layout();
     void parameterChanged (const juce::String& id, float v) override;
     void handleAsyncUpdate() override;
 
-    zy::Params currentParams() const;
-    int crBars() const;
-    void run (bool newIdea);
-    void crEnsure();
-    void crRender();
-    void setCurrent (const zy::Composition& c);
-    void pushPlayable();
+    void syncSettings();
+    void recompose();
+    void rebuildPlayable();
+    void rebuildSchedule();
     void pushHistory();
 
-    zy::CompositionEngine engine;
-    zy::Composition comp;
-    Recipe recipe;
-    bool hookLocked = false;
-    zy::Motif lockedHook;
-    std::vector<std::string> recentHooks;
-
-    std::shared_ptr<zy::CallResponseComposer> cr;
-    View view = View::Idea;
-    int selected = -1;
-
-    struct Snapshot
-    {
-        Recipe recipe; juce::ValueTree params; bool locked; zy::Motif lockedHook;
-        std::shared_ptr<zy::CallResponseComposer> cr; View view; int selected;
-    };
-    std::vector<Snapshot> history;
+    zy::SongComposer composer;
+    zy::Song current;
     juce::Random rnd;
     int ver = 0;
-    bool restoring = false;
-    std::atomic<bool> rerunPending { false }, replayPending { false };
+    bool restoring = false, applyingProfile = false;
+    std::atomic<bool> recomposePending { false }, replayPending { false }, unpinPending { false };
+
+    struct Snapshot { zy::SongComposer c; juce::ValueTree params; };
+    std::vector<Snapshot> history;
+
+    // preview == exportación: las dos salen de este mismo Playable
+    std::shared_ptr<const zy::Playable> playable;
+    juce::String listenWhat = "all";
+    std::pair<int, int> range { 0, 4 };
 
     // audio
-    zy::PreviewSynth leadSynth, chordSynth, bassSynth;
-    std::shared_ptr<const zy::Playable> playable;
-    std::atomic<bool> previewOn { false }, restart { false };
-    std::atomic<double> playPpq { -1.0 }, hostBpm { 145.0 };
-    double tick = 0.0, sr = 44100.0;
-    bool wasOn = false;
-    std::array<bool, 128> heldLead {}, heldChord {}, heldBass {};
+    zy::PreviewSynth leadSynth, chordSynth;
+    std::shared_ptr<const zy::Schedule> schedule;      // lo escribe el hilo de mensajes
+    std::shared_ptr<const zy::Schedule> playingSched;  // lo usa el hilo de audio
+    zy::Scheduler scheduler;
+    std::vector<zy::Scheduler::Out> outEvents;
+    std::atomic<bool> previewOn { false }, restartFlag { false };
+    std::atomic<double> playTick { -1.0 }, hostBpm { 145.0 };
+    double sr = 44100.0;
+    bool hostWasPlaying = false, wasOn = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZaytoProcessor)
 };

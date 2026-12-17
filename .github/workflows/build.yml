@@ -48,9 +48,9 @@ jobs:
             plutil -lint comp-$kind.plist
           done
           pkgbuild --root stage/vst3 --component-plist comp-vst3.plist --identifier com.viszeversa.zayto.vst3 \
-            --version 0.2.0 --install-location /Library/Audio/Plug-Ins/VST3 --scripts installer/mac/scripts-vst3 ZAYTO-VST3.pkg
+            --version 0.3.0 --install-location /Library/Audio/Plug-Ins/VST3 --scripts installer/mac/scripts-vst3 ZAYTO-VST3.pkg
           pkgbuild --root stage/au --component-plist comp-au.plist --identifier com.viszeversa.zayto.au \
-            --version 0.2.0 --install-location /Library/Audio/Plug-Ins/Components --scripts installer/mac/scripts-au ZAYTO-AU.pkg
+            --version 0.3.0 --install-location /Library/Audio/Plug-Ins/Components --scripts installer/mac/scripts-au ZAYTO-AU.pkg
           productbuild --distribution installer/mac/distribution.xml --package-path . --resources installer/mac/resources \
             "out/ZAYTO-Instalador-Mac.pkg"
 

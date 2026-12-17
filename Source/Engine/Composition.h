@@ -24,6 +24,7 @@ struct Params
     std::string harmonyLevel = "GOSPEL";   // FOUNDATION | GOSPEL
     std::string progression;               // "" = la elige el motor
     std::string form;                      // "" | AAAB | AABA | ABAB | clasico
+    double ornament = -1;                  // ADORNOS 0..100 (-1 = lo decide BOUNCE)
 };
 
 struct LeadNote
@@ -105,6 +106,12 @@ public:
 
     std::vector<const Motif*> byFunction (const std::string& fn, double lengthBars = -1) const;
     GrooveProfile profile (double bounce) const;
+    GrooveProfile profileFor (const Params& p) const
+    {
+        auto g = profile (p.bounce);
+        if (p.ornament >= 0) g.ornamentProb = 0.7 * p.ornament / 100.0;
+        return g;
+    }
     double rhythmScore (const Motif& m, const GrooveProfile& prof) const;
     double targetAttacks (double density) const;
     double motifScore (const Motif& m, const GrooveProfile& prof, double target, const std::vector<Chord>& chords) const;

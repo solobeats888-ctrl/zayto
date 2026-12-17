@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Zayto VERSION 0.2.0)
+project(Zayto VERSION 0.3.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,7 +28,7 @@ juce_add_plugin(Zayto
     PLUGIN_MANUFACTURER_CODE Vszv
     PLUGIN_CODE Zyt1
     PRODUCT_NAME "ZAYTO"
-    VERSION 0.2.0
+    VERSION 0.3.0
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT TRUE
@@ -42,6 +42,8 @@ juce_add_plugin(Zayto
 set(ZAYTO_SOURCES
     Source/Engine/Composition.cpp
     Source/Engine/CallResponse.cpp
+    Source/Engine/Harmony.cpp
+    Source/Engine/Song.cpp
     Source/PreviewSynth.cpp
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp)

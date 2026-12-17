@@ -7,7 +7,7 @@ namespace zcol
 {
 const juce::Colour bg { 0xff0e0b0c }, panel { 0xff18120f }, panelHi { 0xff221a17 }, line { 0xff342826 };
 const juce::Colour accent { 0xff8e1b2c }, accentHi { 0xffd2384f }, text { 0xfff1ebe4 }, dim { 0xffa89c92 };
-const juce::Colour tension { 0xffd9a441 };
+const juce::Colour tension { 0xffd9a441 }, chord { 0xff6f8fa8 };
 }
 
 class ZaytoLook : public juce::LookAndFeel_V4
@@ -35,6 +35,8 @@ private:
 class DragPill : public juce::Component, public juce::SettableTooltipClient
 {
 public:
+    juce::String text;
+    bool big = false;
     std::function<void()> onDrag;
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override { started = false; }
@@ -61,47 +63,49 @@ public:
 private:
     void timerCallback() override;
     void refresh();
-    void dragOut();
-    void setMode (bool callResponse);
-    juce::Label& caption (const juce::String& key, const char* text, float size = 13.0f, bool dimmed = true);
+    void dragOut (const juce::String& kind);
+    juce::Label& label (const juce::String& text, float size, bool bold, juce::Colour c);
 
     ZaytoProcessor& proc;
     ZaytoLook look;
     juce::TooltipWindow tips { this, 400 };
 
-    juce::TextButton modeHook, modeCR;
+    juce::ComboBox profile;
+    juce::Label profileDesc;
+
+    juce::TextButton generate, regenCall, regenResp, regenChords, regenMelody;
+    juce::ComboBox respStyle;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> respA;
+
+    struct Part { std::string id; juce::String name; juce::TextButton lock, play; juce::Rectangle<int> area; };
+    std::array<Part, 5> parts;
 
     struct Knob
     {
         juce::Slider slider;
-        juce::Label name, desc;
+        juce::Label name, value, desc;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> att;
     };
-    std::array<Knob, 8> knobs;
+    std::array<Knob, 12> knobs;
 
-    juce::ComboBox key, progression, harmony, sound;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> keyA, progA, harmA, soundA, barsA;
-    juce::ToggleButton guide;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> guideA;
+    juce::ComboBox key, progression, structure, bars, sound;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> keyA, progA, structA, barsA, soundA;
+    juce::ToggleButton chordsOn, loop;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> chordsA, loopA;
     juce::Slider volume;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> volA;
-
-    juce::TextButton generate, keepHook, regenerate;
-
-    juce::TextButton newCall, lockCall, propose, develop, otherDev, otherEnd, lockDev, lockEnd, autoBtn;
-    std::array<juce::TextButton, 10> chips;
-    juce::ComboBox bars;
 
     juce::TextButton back, play;
     juce::Label status;
     PianoRoll roll;
-    DragPill pill;
+    std::array<DragPill, 3> pills;
 
-    juce::OwnedArray<juce::Label> captionLabels;
-    std::map<juce::String, juce::Label*> cap;
-    juce::Rectangle<int> knobPanel, sidePanel, actionPanel;
+    juce::OwnedArray<juce::Label> labels;
+    std::map<juce::String, juce::Label*> lab;
+    juce::Rectangle<int> knobPanel, sidePanel, actionPanel, partPanel;
     int lastVersion = -1;
-    bool lastPreview = false, lastMode = false;
+    bool lastPreview = false;
+    juce::String lastListen;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZaytoEditor)
 };

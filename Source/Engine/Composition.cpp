@@ -38,6 +38,14 @@ const std::vector<std::pair<std::string, std::vector<Chord>>>& progressions()
         { "i7-VImaj7-iv7-V7", P ({ { 0, "m7" }, { 5, "maj7" }, { 3, "m7" }, { 4, "7" } }) },
         { "i-VII-VI-V7",      P ({ { 0, "m" }, { 6, "" }, { 5, "" }, { 4, "7" } }) },
         { "VImaj7-VII-i7-i7", P ({ { 5, "maj7" }, { 6, "" }, { 0, "m7" }, { 0, "m7" } }) },
+        { "i-III-VII-VI",     P ({ { 0, "m" }, { 2, "" }, { 6, "" }, { 5, "" } }) },
+        { "VI-III-VII-i",     P ({ { 5, "" }, { 2, "" }, { 6, "" }, { 0, "m" } }) },
+        { "i-v-VI-iv",        P ({ { 0, "m" }, { 4, "m" }, { 5, "" }, { 3, "m" } }) },
+        { "i-i-VI-v",         P ({ { 0, "m" }, { 0, "m" }, { 5, "" }, { 4, "m" } }) },
+        { "i7-iv7-VImaj7-V7", P ({ { 0, "m7" }, { 3, "m7" }, { 5, "maj7" }, { 4, "7" } }) },
+        { "iv7-V7-i7-VImaj7", P ({ { 3, "m7" }, { 4, "7" }, { 0, "m7" }, { 5, "maj7" } }) },
+        { "i7-IIImaj7-VImaj7-V7", P ({ { 0, "m7" }, { 2, "maj7" }, { 5, "maj7" }, { 4, "7" } }) },
+        { "VImaj7-iv7-i7-V7", P ({ { 5, "maj7" }, { 3, "m7" }, { 0, "m7" }, { 4, "7" } }) },
     };
     return all;
 }
@@ -558,7 +566,7 @@ Composition CompositionEngine::generate (const Params& p, const Motif* keepHook,
                                          const std::vector<std::string>& avoidHooks) const
 {
     PyRandom rng0 (p.seed);
-    auto prof = profile (p.bounce);
+    auto prof = profileFor (p);
     double target = targetAttacks (p.density);
     auto prog = pickProgression (p.chordMovement, rng0, p.harmonyLevel, p.progression);
     std::vector<Chord> chords;
@@ -590,7 +598,7 @@ Composition CompositionEngine::compose (const Params& p, PyRandom& rng, const Mo
                                         const std::pair<std::string, std::vector<Chord>>& prog) const
 {
     const double h = p.hook / 100.0;
-    auto prof = profile (p.bounce);
+    auto prof = profileFor (p);
     double target = targetAttacks (p.density);
     std::vector<Chord> chords;
     for (int i = 0; i < p.bars; ++i) chords.push_back (prog.second[(size_t) (i % (int) prog.second.size())]);

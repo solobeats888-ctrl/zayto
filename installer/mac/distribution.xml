@@ -14,6 +14,6 @@
     <choice id="au" title="ZAYTO Audio Unit" description="Para Logic, GarageBand y otros DAW que usan AU.">
         <pkg-ref id="com.viszeversa.zayto.au"/>
     </choice>
-    <pkg-ref id="com.viszeversa.zayto.vst3" version="0.2.0" onConclusion="none">ZAYTO-VST3.pkg</pkg-ref>
-    <pkg-ref id="com.viszeversa.zayto.au" version="0.2.0" onConclusion="none">ZAYTO-AU.pkg</pkg-ref>
+    <pkg-ref id="com.viszeversa.zayto.vst3" version="0.3.0" onConclusion="none">ZAYTO-VST3.pkg</pkg-ref>
+    <pkg-ref id="com.viszeversa.zayto.au" version="0.3.0" onConclusion="none">ZAYTO-AU.pkg</pkg-ref>
 </installer-gui-script>
